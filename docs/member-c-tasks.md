@@ -37,11 +37,20 @@ This is an execution checklist, not an acceptance claim. Unchecked items require
 
 - [x] Author protected delivery API checks on `codex/member-c-delivery-api-verification`: therapist role/record access, active account and CSRF enforcement, invalid/repeated transitions, Unicode observations, read projections and audit privacy. See [setup and PR execution attachment](evidence/member-c-delivery-api-2026-11-27.md). B review and full AT07 acceptance remain open.
 
-## Progress — 29 November 2026: booking lookup review packet
+## Progress — 29 November 2026: booking patient selection
 
-- [x] Inspect existing patient/clinical/staff access and scheduling eligibility rules; draft [minimal plan/current-stage and therapist lookup contracts](api/member-c-booking-lookups.md), exact response fields, pagination, errors and meaningful planned verification cases on `codex/member-c-booking-lookup-contract`.
-- [x] Save four editable [lookup interface review drafts](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=202-644) separately, reusing existing controls/tokens. Visually inspect ready/failure states and verify the original page root inventory is unchanged.
-- [ ] Record the synthetic-development access decision and A/B review before exposing the proposed projections. Implement and verify the lookup/UI slice after that gate; SCH-05 remains In progress. PR #106 patient selection is a separate unmerged dependency.
+- [x] Replace new-booking patient UUID entry with protected name/code search and explicit selection on `codex/member-c-booking-selection`. Clear plan/stage references when the patient changes; retain selected drafts through schedule recovery.
+- [x] Save four separate editable [Figma patient selector drafts](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=198-644) using the original booking card and shared controls. Original design-page root inventory remained unchanged.
+- [x] Pass local lint, type/build, 23 unit tests and 63 browser tests; record setup, expected/actual results, screenshots and the corrected initial 401 test expectation in the [patient selector record](evidence/member-c-booking-patient-selection-2026-11-29.md).
+- [ ] Obtain B/F review and attach repository CI outcomes in the associated PR. SCH-05 stays In progress; plan/current-stage/therapist lookup projections and full acceptance remain open.
+
+## Progress — 29 November 2026: booking stage and therapist lookups
+
+- [x] Record the user's explicit synthetic-development authorization for minimal scheduling lookups; implement protected, paginated current-stage and therapist-label projections without exposing clinical notes or staff administration.
+- [x] Replace raw new-booking plan/stage inputs with one linked choice; show therapist account labels, paginated options, recoverable lookup failures and stale-response guards. Preserve immutable reschedule references.
+- [x] Save four separate editable [Figma lookup drafts](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=202-644); retain completed group designs. Pass local lint/type/build, 23 unit and 67 mocked browser checks.
+- [x] Author real PostgreSQL protected lookup/projection/pagination tests and a browser → API → PostgreSQL selector booking journey. See [contract](api/member-c-booking-lookups.md) and [execution record](evidence/member-c-booking-lookups-2026-11-29.md).
+- [ ] Attach CI execution outcomes and obtain independent A/B/F review; SCH-05 remains In progress until required acceptance is complete. PR #106 remains an unmerged dependency at authoring time.
 
 ## Read first and understand the starting point
 
@@ -56,7 +65,7 @@ Existing work to inspect and reuse:
 | Schema | `backend/db/migrations/000015_scheduling.up.sql` | Review constraints, migration history and patient/plan/stage links |
 | Business rules | `backend/internal/scheduling/service.go` | Verify access, availability, booking/rescheduling, lifecycle and clinical adapters |
 | HTTP | `backend/internal/transport/http/scheduling.go`, conditional registration in `router.go` | Verify actual startup wiring, CSRF, roles, records and error responses |
-| UI | `frontend/src/features/scheduling/`, `/scheduling` | Existing live interface requires raw patient/plan/stage/therapist IDs; evaluate usable selection flows |
+| UI | `frontend/src/features/scheduling/`, `/scheduling` | New bookings use protected patient name/code search; plan/stage references and therapist labels remain follow-up work |
 | Tests | Scheduling integration and QA04 tests; frontend scheduling/inventory browser test | Reproduce results; distinguish mocked browser checks from real full-stack evidence |
 | Earlier checks | [9 November implementation record](evidence/scheduling-inventory-workflows-2026-11-09.md) | Historical results are not a new run or formal AT06–07 acceptance |
 

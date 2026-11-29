@@ -9,6 +9,14 @@ export type Session = {
 };
 export type Booking = Pick<Session, "patientId" | "planId" | "stageId" | "roomId" | "therapistId" | "startsAt" | "endsAt">;
 
+export type BookingPatient = { id: string; patientCode: string; displayName: string };
+
+export async function searchBookingPatients(query: string, signal?: AbortSignal): Promise<BookingPatient[]> {
+  const response = await apiGet<{ items: BookingPatient[] }>(`/patients?q=${encodeURIComponent(query)}`, signal);
+  // Retain only the labels/identifier needed for booking, not the other demographics.
+  return (response.items ?? []).map(({ id, patientCode, displayName }) => ({ id, patientCode, displayName }));
+}
+
 function range(start: string, end: string) {
   const params = new URLSearchParams({ start, end });
   return params.toString();

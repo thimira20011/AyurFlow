@@ -1,27 +1,27 @@
-# Booking lookup proposal — Member C
+# Booking lookup contract — Member C
 
-Status: **review draft, not implemented or approved**, 29 November 2026. TASK-SET-06 and TASK-UI-03 contributions preparing TASK-SCH-05; requirement scope SCH-01–06, partial AT06/AT13/AT15 support. Accountable owner C; reviewer B, with A reviewing access/API and F reviewing interface integration. Original SRS mapping still requires the source PDFs listed in [source documents](../source-documents.md).
+Status: **implemented for explicitly authorized synthetic development; independent review pending**, 29 November 2026. TASK-SCH-05 implementation with TASK-SET-06 and TASK-UI-03 contributions; requirement scope SCH-01–06, partial AT06/AT13/AT15 support. Accountable owner C; reviewer B, with A reviewing access/API and F reviewing interface integration. Original SRS mapping still requires the source PDFs listed in [source documents](../source-documents.md).
 
-Source baseline: dev `311ef22795d75e7d4dfc83bcc27a04e2eac4cc61`. [PR #106](https://github.com/thimira20011/AyurFlow/pull/106) supplies patient selection but was still open when this packet was prepared. This proposal is independent documentation on dev; future UI integration depends on #106 or its equivalent being present. It introduces no live endpoint, schema change or new permission. Published OpenAPI stays unchanged until implementation and permission review.
+Source baseline: dev `311ef22795d75e7d4dfc83bcc27a04e2eac4cc61`. [PR #106](https://github.com/thimira20011/AyurFlow/pull/106) supplies patient selection but was still open when this packet was prepared. This implementation builds on #106 and must follow that dependency when merging. It adds two protected read endpoints without schema changes. Published OpenAPI remains unchanged pending independent permission review; this contract documents the implemented routes.
 
-## Why this needs a decision
+## Explicit synthetic-development access decision
 
 The existing patient endpoint permits receptionist demographic search/read with per-record checks. Full care-plan reads require an assigned clinician. Staff listing is an administrator operation. Neither permission can be borrowed to make booking selectors work.
 
 [AGENTS.md](../../AGENTS.md) says: "Treat undecided items as gates, not approved defaults." The [clinic review record](../clinic-rules-review.md) still asks what minimum patient and booking details receptionists may see. The [authorization instructions](../../backend/internal/authorization/README.md) require checking the permitted projection and prohibit reusing demographic permission for notes/reports/exports.
 
-The decision requested for **synthetic development only** is whether an active receptionist may read these two C-owned scheduling projections. This does not approve clinic use, real patient data or broad clinical/staff access. No policy answer has been recorded in this packet.
+On 29 November 2026, the user explicitly answered "Allow these minimal scheduling lookups" to the stated reception-only plan/stage identifiers and labels plus active therapist login labels, with clinical text/checklists and account-management details excluded. The implemented scope is synthetic development only; independent A/B/F review, clinic policy and real-data gates remain open. See docs/decisions.md.
 
-| Projection | Proposed returned fields | Always excluded |
+| Projection | Returned fields | Always excluded |
 | --- | --- | --- |
 | Eligible current stage for a selected patient | `planId`, `stageId`, `stageLabel` | Consultation/source text, notes, reasons, checklists, approval actor/time, decisions and noneligible plan history |
 | Therapist account with a recorded window in the requested range | `id`, `label` (existing `login_identifier`) | Password hash, sessions, role lists, administration controls, recovery data and other staff account fields |
 
-`stageLabel` is a clinical pathway label and `label` is a login identifier; both require explicit review. Staff accounts currently have no display-name field. Calling the login label a person's name would be misleading. A later human-readable display-name feature belongs to A and would require its own approved schema change.
+`stageLabel` is a clinical pathway label and `label` is a login identifier; both are within the user-authorized projection; independent review remains open. Staff accounts currently have no display-name field. Calling the login label a person's name would be misleading. A later human-readable display-name feature belongs to A and would require its own approved schema change.
 
-## Proposed read contracts
+## Implemented read contracts
 
-Paths and fields below are proposals, not available APIs. Both use the existing authenticated `/api/v1` group, validated middleware actor, same-origin protections and `Cache-Control: no-store`. GETs do not mutate records or rotate booking state. Existing mutation CSRF and audit requirements remain unchanged.
+The production scheduling service registers the routes below when authenticated scheduling is enabled. Both use the existing authenticated `/api/v1` group, validated middleware actor, same-origin protections and `Cache-Control: no-store`. GETs do not mutate records or rotate booking state. Existing mutation CSRF and audit requirements remain unchanged.
 
 ### Eligible plan/current-stage options
 
@@ -44,7 +44,7 @@ Synthetic example:
 
 In one backend transaction: recheck the active actor and receptionist role; apply the approved booking-patient record policy; verify the patient exists; then select only plans belonging to that patient whose status is active and whose current stage is approved. Match both the plan link and `stage.ordinal = plan.current_stage_ordinal`. Do not return future, unapproved, held, cancelled, completed or other-patient stages. The cursor never replaces patient/eligibility predicates. Multiple eligible plans must remain selectable; the current schema does not establish one active plan per patient.
 
-The initial proposed receptionist record scope is all existing patients for this minimal booking projection, matching the existing booking role's scope, but **this scope is awaiting approval**. Existing demographic permission alone does not approve this projection. Role and projection checks must be explicit in the scheduling service, not inferred from a caller-supplied role or successful patient search.
+The explicitly authorized synthetic receptionist record scope covers existing patients for this minimal booking projection, matching the existing booking role scope. The scheduling service enforces its own active role and patient existence/link predicates; demographic access alone does not grant broader clinical access.
 
 ### Therapist account labels
 
@@ -62,13 +62,13 @@ Require `end > start`, with at most 31 days, consistent with existing scheduling
 }
 ```
 
-Only the proposed active receptionist role may request this projection. This is a shared scheduling-resource scope over the requested window, not permission to read staff administration or therapist session records. Check the actor's account/role inside the read transaction and filter current target account/role state in the SQL. Do not query an administrator-only endpoint from reception.
+Only the active receptionist role may request this projection. This is a shared scheduling-resource scope over the requested window, not permission to read staff administration or therapist session records. Check the actor's account/role inside the read transaction and filter current target account/role state in the SQL. Do not query an administrator-only endpoint from reception.
 
 An account having a window overlapping the requested date does **not** guarantee it can take the proposed slot. Do not label results as conflict-free therapists. Existing booking checks still require one window covering the entire session, an active therapist, an active room and separate database overlap constraints. Lookup responses reserve nothing.
 
 ### Errors and logging
 
-| Condition | Proposed HTTP result |
+| Condition | HTTP result |
 | --- | --- |
 | Missing/expired/disabled session | 401 from existing middleware; remove protected UI |
 | Active actor lacks receptionist role or requested patient is unavailable under approved policy | Generic 404 without record labels/identifiers |
@@ -81,7 +81,7 @@ Check the service role before record-dependent reads. Follow the existing schedu
 
 ## Interface behaviour
 
-The [separate Figma review draft](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=202-644) reuses the original booking panel, local Field/Button instances, variables and paper treatment. Frames: ready `202:645`, loading `202:669`, no eligible stage `202:694`, failed lookup/retry `202:719`. These are editable proposals, not a wired app or acceptance result. No completed group design was edited.
+The [separate Figma review draft](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=202-644) reuses the original booking panel, local Field/Button instances, variables and paper treatment. Frames: ready `202:645`, loading `202:669`, no eligible stage `202:694`, failed lookup/retry `202:719`. These are editable reference designs for the wired selectors; they do not establish acceptance. No completed group design was edited.
 
 1. Select a patient using #106. Load the eligible current-stage options only for that patient. No automatic first-option selection.
 2. Present a combined plan/current-stage choice so users cannot accidentally mix IDs. Show the stage label and a plan reference; keep the full UUID accessible for disambiguation, and show full references if shortened references collide. Submit the linked IDs from the chosen option.
@@ -96,7 +96,7 @@ The booking transaction and session-start clearance remain authoritative even af
 
 ## Implementation and verification checklist
 
-These are planned acceptance cases; **none was executed by creating this document**. Use synthetic fixtures and real PostgreSQL for service/HTTP permission and integrity cases. Browser mocks are separate interface evidence.
+These are the broader review/acceptance checklist. Authored tests and actual local/CI results are recorded separately in docs/evidence/member-c-booking-lookups-2026-11-29.md; unchecked cases must not be inferred from source inspection. Use synthetic fixtures and real PostgreSQL for service/HTTP permission and integrity cases. Browser mocks are separate interface evidence.
 
 - [ ] Record the synthetic-development access decision and A/B review outcome, including exact fields and record scope. Keep clinic/real-data gates open.
 - [ ] Implement C-owned read DTOs/queries and transport handlers with service-side role/record checks. Add no migration or B/A schema edits for this slice. Publish OpenAPI only after implementation and permission review.
@@ -118,8 +118,8 @@ These are planned acceptance cases; **none was executed by creating this documen
 | C source/ownership inspection and proposed DTO/routes/errors/pagination | Drafted 29 November 2026 |
 | Four separately saved Figma states | Drafted; ready/failure screenshots visually inspected |
 | Original Figma page root inventory | 49 root IDs/names/positions/dimensions unchanged before/after drafting |
-| Synthetic-development permission decision | Pending user/team response; no approved default |
+| Synthetic-development permission decision | Explicitly allowed by the user on 29 November 2026; exact scope recorded above |
 | A API/access review; B clinical projection/record-scope review | Pending; no external message sent |
-| F design/accessibility review; live implementation and tests | Pending |
+| F design/accessibility review | Pending; implementation and authored tests are supplied separately |
 
-This packet completes authored contract/design preparation only. It does not implement the lookups, close shared SET-06/UI-03, approve a clinic policy or establish AT acceptance.
+Implementation, local checks and authored PostgreSQL/full-stack tests support the review packet. Shared SET-06/UI-03, independent review, clinic policy and AT acceptance remain open.

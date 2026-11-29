@@ -172,3 +172,8 @@ TASK-SCH-05 and C contribution to TASK-UI-07; C owner, B reviewer with F/A share
 ## Member C protected delivery API (27 November 2026)
 
 TASK-SCH-04/SCH-06; C owner, B reviewer pending. [Reproduction, expected outcomes and PR execution attachment](evidence/member-c-delivery-api-2026-11-27.md) covers real authenticated Gin/PostgreSQL delivery permissions, CSRF, inactive accounts, lifecycle/history, Unicode observations, protected read projections and audit identity/privacy. Supports AT07/13; full acceptance remains open.
+
+
+## Member C booking patient selection — 29 November 2026
+
+TASK-SCH-05; SRS SCH-01–06 and partial AT06/AT15 support. C owner, B reviewer; F UI review pending. [Setup, expected/actual outcomes and PR execution attachment](evidence/member-c-booking-patient-selection-2026-11-29.md) covers explicit name/code patient selection, cleared plan/stage references on patient change, Unicode/keyboard operation, stale search rejection, failures, session expiry, preserved recovery drafts and immutable patient selection during reschedule. Mocked browser checks do not establish actual Go/PostgreSQL end-to-end acceptance. Plan/current-stage/therapist lookup projections and independent review remain open.

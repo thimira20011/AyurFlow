@@ -9,10 +9,13 @@ async function scheduleFixture(page: Page) {
   await page.route("**/api/v1/**", async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (path === "/api/v1/scheduling/booking-stages") return route.fulfill({ json: { items: [{ planId: "synthetic-plan", stageId: "synthetic-stage", stageLabel: "Preparatory" }], nextAfterPlanId: null } });
+    if (path === "/api/v1/scheduling/therapists") return route.fulfill({ json: { items: [{ id: "therapist-1", label: "therapist.demo" }], nextAfterId: null } });
     if (path === "/api/v1/auth/session") return route.fulfill({ json: {
       staffId: "synthetic-staff", roles: ["receptionist"], csrfToken: "synthetic-csrf",
       expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     } });
+    if (path === "/api/v1/patients") return route.fulfill({ json: { items: [{ id: "synthetic-draft-patient", displayName: "Demo Patient", patientCode: "AYUR-PT-00001" }] } });
     if (path === "/api/v1/sessions" && route.request().method() === "POST") {
       state.writes++;
       if (state.conflict) return route.fulfill({ status: 409, json: { error: { code: "conflict" } } });
@@ -53,9 +56,10 @@ async function scheduleFixture(page: Page) {
 
 async function fillBooking(page: Page) {
   const booking = page.getByRole("group", { name: "Session booking", exact: true });
-  await booking.getByLabel("Patient ID", { exact: true }).fill("synthetic-draft-patient");
-  await booking.getByLabel("Plan ID", { exact: true }).fill("synthetic-plan");
-  await booking.getByLabel("Stage ID", { exact: true }).fill("synthetic-stage");
+  await booking.getByLabel("Patient name or code", { exact: true }).fill("Demo Patient");
+  await booking.getByRole("button", { name: "Search patients", exact: true }).click();
+  await booking.getByRole("button", { name: "Select Demo Patient · AYUR-PT-00001", exact: true }).click();
+  await booking.getByLabel("Eligible plan / current stage", { exact: true }).selectOption("synthetic-stage");
   await booking.getByRole("combobox", { name: "Room", exact: true }).selectOption("room-1");
   await booking.getByRole("combobox", { name: "Therapist", exact: true }).selectOption("therapist-1");
   await booking.getByLabel("Start · Asia/Colombo", { exact: true }).fill("2026-11-27T11:00");
@@ -73,13 +77,13 @@ for (const width of [1366, 1024]) {
     await expect(page.getByRole("heading", { name: "Loading this date’s schedule…" })).toBeVisible();
     await expect(page.getByText("Patient synthetic-2026-11-27", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Change window" })).toHaveCount(0);
-    await expect(booking.getByLabel("Patient ID", { exact: true })).toBeDisabled();
+    await expect(booking.getByLabel("Patient name or code", { exact: true })).toBeDisabled();
     fixture.state.fail = true;
     fixture.release();
     await expect(page.getByRole("heading", { name: "We couldn’t load this date" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "No sessions yet" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Load availability first" })).toBeDisabled();
-    await expect(booking.getByLabel("Patient ID", { exact: true })).toHaveValue("synthetic-draft-patient");
+    await expect(booking.getByRole("status")).toHaveText("Selected patient: Demo Patient · AYUR-PT-00001");
     await booking.evaluate(fieldset => fieldset.closest("form")?.requestSubmit());
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`schedule-recovery-${width}.png`), fullPage: true });
@@ -87,7 +91,7 @@ for (const width of [1366, 1024]) {
     const retry = page.getByRole("button", { name: "Retry loading schedule" });
     await retry.focus(); await page.keyboard.press("Enter");
     await expect(page.getByText("Patient synthetic-2026-11-27", { exact: true })).toBeVisible();
-    await expect(booking.getByLabel("Patient ID", { exact: true })).toHaveValue("synthetic-draft-patient");
+    await expect(booking.getByRole("status")).toHaveText("Selected patient: Demo Patient · AYUR-PT-00001");
     await expect(booking.getByRole("combobox", { name: "Room", exact: true })).toHaveValue("room-1");
     await expect(booking.getByRole("combobox", { name: "Therapist", exact: true })).toHaveValue("therapist-1");
     await expect(booking.getByLabel("Start · Asia/Colombo", { exact: true })).toHaveValue("2026-11-27T11:00");
@@ -106,9 +110,22 @@ test("a rejected booking conflict requires a fresh read without repeating the wr
   await expect(page.getByText("The action may have completed. Reload before trying again.", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Retry loading schedule" }).click();
   await expect(page.getByRole("button", { name: "Book session", exact: true })).toBeEnabled();
-  await expect(booking.getByLabel("Patient ID", { exact: true })).toHaveValue("synthetic-draft-patient");
+  await expect(booking.getByRole("status")).toHaveText("Selected patient: Demo Patient · AYUR-PT-00001");
   expect(fixture.state.writes).toBe(1);
   await expect(page.getByText("Patient synthetic-draft-patient", { exact: true })).toHaveCount(0);
+});
+
+test("rescheduling retains the existing patient and discard starts an unselected booking", async ({ page }) => {
+  const fixture = await scheduleFixture(page);
+  const booking = await fillBooking(page);
+  await page.getByRole("button", { name: "Reschedule", exact: true }).click();
+  await expect(booking.getByLabel("Patient ID", { exact: true })).toHaveValue("synthetic-2026-11-27");
+  await expect(booking.getByLabel("Patient ID", { exact: true })).toBeDisabled();
+  await expect(booking.getByLabel("Patient name or code", { exact: true })).toHaveCount(0);
+  await booking.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect(booking.getByRole("status")).toHaveText("No patient selected.");
+  await expect(booking.getByLabel("Eligible plan / current stage", { exact: true })).toHaveValue("");
+  expect(fixture.state.writes).toBe(0);
 });
 
 test("a delayed earlier date cannot replace the latest selected date", async ({ page }) => {

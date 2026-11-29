@@ -35,6 +35,12 @@
 .panel details, .panel form + form { border-top: 1px solid var(--staff-border); }
 .page button:disabled { opacity: .65; cursor: wait; }
 .formFields { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 12px; }
+.patientPicker { display: grid; gap: 12px; min-width: 0; }
+.patientResults { min-width: 0; border-radius: 8px; overflow-wrap: anywhere; }
+.patientResults p { margin: 0; color: var(--staff-muted); font-size: 12px; line-height: 18px; }
+.patientResults ul { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+.patientResults button { width: 100%; justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; background: var(--staff-surface); color: var(--staff-forest); }
+.patientResults button:hover { background: var(--staff-sage); }
 .formFields:disabled input, .formFields:disabled select, .formFields:disabled textarea { background: var(--staff-sage); opacity: .7; }
 .scheduleState { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 342px; padding: 32px; background: var(--staff-surface); text-align: center; overflow-wrap: anywhere; font: 400 14px/22px var(--font-dm-sans), Arial, sans-serif; }
 .scheduleState h3 { margin: 0; color: var(--staff-forest); font: 500 20px/28px var(--font-lora), Georgia, serif; }

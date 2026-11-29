@@ -45,6 +45,32 @@ func scheduleWindow(c *gin.Context) (time.Time, time.Time, bool) {
 }
 
 func registerScheduling(group *gin.RouterGroup, service SchedulingService) {
+	if lookup, ok := service.(interface {
+		BookingStages(context.Context, string, string, string) (scheduling.BookingStagePage, error)
+		TherapistLabels(context.Context, string, time.Time, time.Time, string) (scheduling.TherapistPage, error)
+	}); ok {
+		group.GET("/scheduling/booking-stages", func(c *gin.Context) {
+			page, err := lookup.BookingStages(c.Request.Context(), ActorID(c), c.Query("patientId"), c.Query("afterPlanId"))
+			if err != nil {
+				schedulingError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, page)
+		})
+		group.GET("/scheduling/therapists", func(c *gin.Context) {
+			start, end, ok := scheduleWindow(c)
+			if !ok {
+				c.JSON(http.StatusBadRequest, failure("bad_request", "Supply a valid start and end."))
+				return
+			}
+			page, err := lookup.TherapistLabels(c.Request.Context(), ActorID(c), start, end, c.Query("afterId"))
+			if err != nil {
+				schedulingError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, page)
+		})
+	}
 	group.GET("/rooms", func(c *gin.Context) {
 		items, err := service.ListRooms(c.Request.Context(), ActorID(c))
 		if err != nil {
