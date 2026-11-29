@@ -37,6 +37,12 @@ This is an execution checklist, not an acceptance claim. Unchecked items require
 
 - [x] Author protected delivery API checks on `codex/member-c-delivery-api-verification`: therapist role/record access, active account and CSRF enforcement, invalid/repeated transitions, Unicode observations, read projections and audit privacy. See [setup and PR execution attachment](evidence/member-c-delivery-api-2026-11-27.md). B review and full AT07 acceptance remain open.
 
+## Progress — 29 November 2026: booking lookup review packet
+
+- [x] Inspect existing patient/clinical/staff access and scheduling eligibility rules; draft [minimal plan/current-stage and therapist lookup contracts](api/member-c-booking-lookups.md), exact response fields, pagination, errors and meaningful planned verification cases on `codex/member-c-booking-lookup-contract`.
+- [x] Save four editable [lookup interface review drafts](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=202-644) separately, reusing existing controls/tokens. Visually inspect ready/failure states and verify the original page root inventory is unchanged.
+- [ ] Record the synthetic-development access decision and A/B review before exposing the proposed projections. Implement and verify the lookup/UI slice after that gate; SCH-05 remains In progress. PR #106 patient selection is a separate unmerged dependency.
+
 ## Read first and understand the starting point
 
 Read [implementation plan](implementation-plan.md), [decisions](decisions.md), [team plan](team-plan.md), [task board](task-board.md), [testing](testing.md), [backend scheduling README](../backend/internal/scheduling/README.md) and [frontend scheduling README](../frontend/src/features/scheduling/README.md). Read the applicable nested AGENTS.md before implementation.
