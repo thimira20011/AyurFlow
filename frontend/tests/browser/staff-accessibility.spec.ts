@@ -19,6 +19,7 @@ async function openAs(page: Page, role: string, path: string) {
     if (pathname === "/api/v1/rooms") return route.fulfill({ json: {
       items: [{ id: "room-1", code: "R1", name: "Therapy room", active: true }],
     } });
+    if (pathname === "/api/v1/patients") return route.fulfill({ json: { items: [{ id: patientId, displayName: name, patientCode: "AYUR-PT-00001" }] } });
     if (pathname === "/api/v1/availability") return route.fulfill({ json: {
       items: [{ id: "therapist-window", therapistId: "therapist-1", roomId: null, startsAt, endsAt }],
     } });
@@ -72,7 +73,12 @@ for (const width of [1366, 1024]) {
       await page.keyboard.press("Tab");
       await expectVisibleFocus(page.getByRole("link", { name: "Find a patient" }));
       const booking = page.getByRole("region", { name: "Book a session" });
-      await booking.getByLabel("Patient ID").fill(patientId);
+      await booking.getByLabel("Patient name or code").fill(name);
+      await booking.getByRole("button", { name: "Search patients", exact: true }).press("Enter");
+      const patientChoice = booking.getByRole("button", { name: `Select ${name} · AYUR-PT-00001`, exact: true });
+      await patientChoice.focus();
+      await expectVisibleFocus(patientChoice);
+      await patientChoice.press("Enter");
       await booking.getByLabel("Plan ID").fill("synthetic-plan");
       await booking.getByLabel("Stage ID").fill("synthetic-stage");
       await booking.getByRole("combobox", { name: "Room", exact: true }).selectOption("room-1");

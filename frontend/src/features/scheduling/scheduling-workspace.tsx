@@ -9,8 +9,9 @@ import { APIRequestError } from "@/lib/api-client";
 import {
   addAvailability, bookSession, cancelSession, changeAvailability, completeSession, createRoom, listAvailability,
   listRooms, listSessions, rescheduleSession, startSession,
-  type Availability, type Booking, type Room, type Session,
+  type Availability, type Booking, type BookingPatient, type Room, type Session,
 } from "./api";
+import { BookingPatientPicker } from "./booking-patient-picker";
 import styles from "./scheduling-workspace.module.css";
 
 const clinicZone = "Asia/Colombo";
@@ -86,6 +87,9 @@ export default function SchedulingWorkspace() {
   const [availableEnd, setAvailableEnd] = useState("");
   const [editingAvailability, setEditingAvailability] = useState<Availability | null>(null);
   const [booking, setBooking] = useState(emptyBooking);
+  const [selectedPatient, setSelectedPatient] = useState<BookingPatient | null>(null);
+  const [patientError, setPatientError] = useState("");
+  const [patientPickerVersion, setPatientPickerVersion] = useState(0);
   const [editing, setEditing] = useState<Session | null>(null);
   const [observations, setObservations] = useState("");
   const [cancelReason, setCancelReason] = useState("");
@@ -197,6 +201,12 @@ export default function SchedulingWorkspace() {
 
   function submitBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (blocked) return;
+    if (!editing && (!selectedPatient || booking.patientId !== selectedPatient.id)) {
+      setPatientError("Search and select a patient before booking.");
+      event.currentTarget.querySelector<HTMLInputElement>("#booking-patient-search")?.focus();
+      return;
+    }
     const window = makeWindow(booking.startsAt, booking.endsAt);
     if (!window) {
       setInvalidBookingWindow(true);
@@ -211,7 +221,9 @@ export default function SchedulingWorkspace() {
       })();
     } else {
       const input: Booking = { ...booking, ...window };
-      void (async () => { if (await perform(() => bookSession(input), "Session booked.")) setBooking(emptyBooking); })();
+      void (async () => { if (await perform(() => bookSession(input), "Session booked.")) {
+        setBooking(emptyBooking); setSelectedPatient(null); setPatientPickerVersion(value => value + 1);
+      } })();
     }
   }
 
@@ -234,7 +246,7 @@ export default function SchedulingWorkspace() {
             {item.observations && <p className={styles.observation}>Delivery observation: {item.observations}</p>}
             {item.cancellationReason && <p>Cancellation reason: {item.cancellationReason}</p>}
             <div className={styles.actions}>
-              {receptionist && item.status === "booked" && <button type="button" disabled={busy} onClick={() => { setInvalidBookingWindow(false); setEditing(item); setBooking({ patientId: item.patientId, planId: item.planId, stageId: item.stageId, roomId: item.roomId, therapistId: item.therapistId, startsAt: clinicInput(item.startsAt), endsAt: clinicInput(item.endsAt) }); }}>Reschedule</button>}
+              {receptionist && item.status === "booked" && <button type="button" disabled={busy} onClick={() => { setInvalidBookingWindow(false); setSelectedPatient(null); setPatientError(""); setEditing(item); setBooking({ patientId: item.patientId, planId: item.planId, stageId: item.stageId, roomId: item.roomId, therapistId: item.therapistId, startsAt: clinicInput(item.startsAt), endsAt: clinicInput(item.endsAt) }); }}>Reschedule</button>}
               {therapist && item.status === "booked" && <button type="button" disabled={busy} onClick={() => void perform(() => startSession(item.id), "Session started.")}>Start session</button>}
               {therapist && item.status === "in_progress" && <button type="button" disabled={busy} onClick={() => { setEditing(item); setObservations(""); }}>Record completion</button>}
             </div>
@@ -250,8 +262,13 @@ export default function SchedulingWorkspace() {
         {receptionist && <><section className={styles.panel} aria-labelledby="booking-title"><h2 id="booking-title">{editing?.status === "booked" ? "Reschedule session" : "Book a session"}</h2><p>Use the patient&apos;s active, approved plan and current stage IDs.</p>
           <form className={styles.form} onSubmit={submitBooking}>
             <fieldset className={styles.formFields} disabled={blocked} aria-label="Session booking">
-            {(["patientId", "planId", "stageId"] as const).map(key =>
-              <Field key={key} label={key === "patientId" ? "Patient ID" : key === "planId" ? "Plan ID" : "Stage ID"}>
+            {editing ? <Field label="Patient ID">{control => <input {...control} value={booking.patientId} disabled />}</Field>
+              : <BookingPatientPicker key={patientPickerVersion} selected={selectedPatient} disabled={blocked} error={patientError || undefined} onChange={patient => {
+                setSelectedPatient(patient); setPatientError("");
+                setBooking(current => ({ ...current, patientId: patient?.id ?? "", planId: "", stageId: "" }));
+              }} />}
+            {(["planId", "stageId"] as const).map(key =>
+              <Field key={key} label={key === "planId" ? "Plan ID" : "Stage ID"}>
                 {control => <input {...control} value={booking[key]} onChange={event => setBooking({ ...booking, [key]: event.target.value })} required disabled={Boolean(editing)} />}
               </Field>
             )}
@@ -273,7 +290,7 @@ export default function SchedulingWorkspace() {
             <Field id="booking-end" label="End · Asia/Colombo" error={invalidBookingWindow ? windowError : undefined}>
               {control => <input {...control} type="datetime-local" value={booking.endsAt} onChange={event => { setBooking({ ...booking, endsAt: event.target.value }); setInvalidBookingWindow(false); }} required />}
             </Field>
-            <div className={styles.actions}><button disabled={blocked}>{busy ? "Saving…" : !ready ? "Load availability first" : editing?.status === "booked" ? "Save new slot" : "Book session"}</button>{editing?.status === "booked" && <button type="button" onClick={() => { setInvalidBookingWindow(false); setEditing(null); setBooking(emptyBooking); }}>Discard changes</button>}</div>
+            <div className={styles.actions}><button disabled={blocked}>{busy ? "Saving…" : !ready ? "Load availability first" : editing?.status === "booked" ? "Save new slot" : "Book session"}</button>{editing?.status === "booked" && <button type="button" onClick={() => { setInvalidBookingWindow(false); setSelectedPatient(null); setPatientError(""); setEditing(null); setBooking(emptyBooking); }}>Discard changes</button>}</div>
             </fieldset>
           </form></section>
           <details className={styles.panel} open={editingAvailability !== null || undefined}><summary>Manage rooms and availability</summary><form className={styles.form} onSubmit={submitRoom}><fieldset className={styles.formFields} disabled={blocked} aria-label="Create room"><label>Room code<input value={roomCode} onChange={event => setRoomCode(event.target.value)} required maxLength={64} /></label><label>Room name<input value={roomName} onChange={event => setRoomName(event.target.value)} required maxLength={120} /></label><button disabled={blocked}>Add room</button></fieldset></form>
