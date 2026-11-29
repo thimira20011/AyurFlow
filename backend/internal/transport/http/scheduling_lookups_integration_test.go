@@ -154,7 +154,7 @@ func TestSchedulingBookingLookupsIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := f.pool.Exec(t.Context(), `WITH a AS (
-			INSERT INTO staff_accounts(login_identifier,password_hash) SELECT 'lookup-demo-'||$1::text,password_hash FROM staff_accounts WHERE id=$2 RETURNING id),
+			INSERT INTO staff_accounts(login_identifier,password_hash) SELECT 'lookup-demo-'||$1::integer::text,password_hash FROM staff_accounts WHERE id=$2 RETURNING id),
 			r AS (INSERT INTO staff_roles(staff_id,role_code) SELECT id,'therapist' FROM a)
 			INSERT INTO resource_availability(therapist_id,starts_at,ends_at,created_by) SELECT id,$3,$4,$2 FROM a`, i, f.actor, start, end); err != nil {
 			t.Fatal(err)

@@ -39,7 +39,9 @@ test("SCH-05: reception books through real patient, current-stage and therapist 
     await post(clinician.api, `/plans/${plan.id}/stages/${stage.id}/approve`, 200, { version: started.version, confirmedChecks: stage.requiredChecks });
     expect((await reception.get(`/api/v1/plans/${plan.id}`)).status()).toBe(404);
     expect((await admin.api.get(`/api/v1/scheduling/booking-stages?patientId=${patient.id}`)).status()).toBe(404);
-    const day = new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
+    // Use a separate future day from QA-03's tomorrow fixture so its retained
+    // therapist history cannot turn this selector test into an overlap test.
+    const day = new Date(Date.now() + 3 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
     const room = await post(reception, "/rooms", 201, { code: `LOOKUP-${fixture.prefix}`, name: "Synthetic selector room" });
     const startsAt = new Date(`${day}T10:00:00+05:30`).toISOString();
     const endsAt = new Date(`${day}T12:00:00+05:30`).toISOString();
