@@ -433,7 +433,7 @@ func (s *Service) Start(ctx context.Context, actor, id string) (Session, error) 
 			return err
 		}
 		var planID, stageID string
-		if err := tx.QueryRow(ctx, `SELECT plan_id::text,stage_id::text FROM therapy_sessions WHERE id=$1`, id).Scan(&planID, &stageID); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT plan_id::text,stage_id::text FROM therapy_sessions WHERE id=$1 AND therapist_id=$2`, id, actor).Scan(&planID, &stageID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
