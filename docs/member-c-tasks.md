@@ -10,7 +10,20 @@ This is an execution checklist, not an acceptance claim. Unchecked items require
 - All required tests must pass before merging into `dev`. Skipped or unavailable tests do not count as passed. Leave PRs open for review; do not bypass failing checks.
 - Tick completed checklist items with evidence. Mark a full task Done only after its integration and required independent review pass.
 
-## Progress — 12 November 2026
+## Execution status — 30 November 2026
+
+Current status is reconciled in the [30 November technical acceptance matrix](evidence/member-c-acceptance-matrix-2026-11-30.md). Checked source/automated subtasks do not mean named-member review or clinic acceptance. Historical local setup blockers below remain distinct from later executed CI evidence.
+
+## Progress — 30 November 2026: independent closeout work
+
+- [x] Supply reusable [SET-03/QA-01 scheduling cases](qa/member-c-examples.md) and consolidate actual expected/actual test outcomes, version/environment and CI receipts in the [technical matrix](evidence/member-c-acceptance-matrix-2026-11-30.md).
+- [x] Extend the live browser journey through reschedule, assigned therapist delivery and reception privacy; add lookup policy/range gaps. All 16 checks passed in [PR #109](https://github.com/thimira20011/AyurFlow/pull/109).
+- [x] Record a [Codex-assisted B-module source/test review](audits/member-c-clinical-review-2026-11-30.md), with concrete findings and owner follow-ups rather than an invented human sign-off.
+- [x] Identify C's clearance-dependent Start error disclosure; author the assignment-before-clearance fix and six-state regression in [PR #110](https://github.com/thimira20011/AyurFlow/pull/110). Its final CI/review/merge receipt remains authoritative.
+- [x] Prepare the [contribution inventory and module explanation](member-c-contributions.md), distinguishing assisted work from inherited team code.
+- [ ] Record B/A/F responses, named-member guide rehearsal, original SRS/clinic decisions, handover acknowledgements and lecturer-required personal report details. Documented list/ID limits remain owner follow-ups. No external messages or acceptance outcomes were fabricated.
+
+## Historical progress — 12 November 2026
 
 - [x] Create the Member C execution checklist and record the confirmed member slot (SET-01 contribution only; full named team allocation remains open).
 - [x] Inspect the existing scheduling implementation and historical evidence to identify the starting point. See [baseline record](evidence/member-c-baseline-2026-11-12.md).
@@ -100,14 +113,14 @@ Task labels above use the team plan; confirm the exact per-feature SCH requireme
 - [ ] Start frontend, Go API and a disposable PostgreSQL database. Sign in as a synthetic receptionist, assigned therapist and clinician using the existing seed/setup process.
 - [ ] Open `/scheduling`; trace one action from UI → API → service → database. Write a short explanation of rooms, availability, sessions, plan/stage links and session states.
 - [ ] Run relevant baseline checks below. Record failures and unavailable prerequisites rather than claiming a pass.
-- [ ] Create a C gap list: implemented and verified, defective, missing, or blocked by a decision. Link findings to SCH task IDs.
+- [x] Create a C gap list: implemented and verified, defective, missing, or blocked by a decision. Link findings to SCH task IDs. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 
 Done when: you can start and explain the module, and B can reproduce the baseline. Startup alone does not pass AT06/07.
 
 ## Step 2 — Agree the scheduling contract and design
 
 - [x] Draft `docs/api/member-c-contract.md` for C's SET-06 contribution: actual routes, request/response examples, bounded list behavior, validation/errors, role/record permissions, audit events and cross-module IDs. Source inspection complete; independent reviews remain pending in the contract.
-- [ ] For SET-03, supply synthetic availability/booking examples: adjacent slots, room overlap, therapist overlap, unavailable resource and failed reschedule.
+- [x] For SET-03, supply synthetic availability/booking examples: adjacent slots, room overlap, therapist overlap, unavailable resource and failed reschedule. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 - [ ] Review DEC02/08 with B: current-stage approval, hold/resume/cancel, future booking cancellation, completion of sessions already started during hold, and stage completion evidence. Keep undecided choices as gates.
 - [ ] Review the existing empty-stage completion guard with B; the 9 November record describes a conservative guard, not clinic approval of a final completion policy. Coordinate D's preparation evidence requirements.
 - [ ] Confirm shared lock order and transaction boundaries for start versus hold/cancel. A clinical decision and its session effects must commit or roll back together.
@@ -118,44 +131,44 @@ Done when: the technical contract has named reviews and unresolved external deci
 
 ## Step 3 — Verify schema and availability (SCH-01/02)
 
-- [ ] Inspect foreign keys and same-patient plan/stage consistency; room and therapist overlap constraints must work independently using `[start,end)` intervals.
+- [x] Inspect foreign keys and same-patient plan/stage consistency; room and therapist overlap constraints must work independently using `[start,end)` intervals. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 - [ ] Verify valid active therapist/resource selection, valid time windows and UTC storage with Asia/Colombo display. Audit extra implementation restrictions against the SRS/decision register.
-- [ ] Verify authorized creation/change of availability and rejection of changes that invalidate existing bookings. Test the availability-change versus booking race with real PostgreSQL.
-- [ ] Check protected reads as well as writes, including observations hidden from reception and unrelated staff.
-- [ ] Force audit insertion failure and show that the availability/business change rolls back.
+- [x] Verify authorized creation/change of availability and rejection of changes that invalidate existing bookings. Test the availability-change versus booking race with real PostgreSQL. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Check protected reads as well as writes, including observations hidden from reception and unrelated staff. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Force audit insertion failure and show that the availability/business change rolls back. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 - [ ] Fix demonstrated gaps with new forward-only migrations only when needed, plus focused behavior tests and API documentation.
 
 Done when: B reviews the slice and PostgreSQL evidence supports availability and schema integrity. Carry results into AT06.
 
 ## Step 4 — Verify booking and atomic rescheduling (SCH-03)
 
-- [ ] Book a valid synthetic patient/plan/stage with an available room and therapist; reject invalid or cross-patient links.
-- [ ] Prove adjacent slots succeed; separate simultaneous room-overlap and therapist-overlap requests each have one winner.
-- [ ] Reschedule successfully, then attempt a conflicting reschedule and prove the original committed booking survives unchanged.
-- [ ] Reject stale-version edits, forbidden direct requests and invalid availability. Check cancellation history and transaction audit behavior.
-- [ ] Record expected HTTP outcomes and safe UI messages; failures must leave prior state intact.
+- [x] Book a valid synthetic patient/plan/stage with an available room and therapist; reject invalid or cross-patient links. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Prove adjacent slots succeed; separate simultaneous room-overlap and therapist-overlap requests each have one winner. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Reschedule successfully, then attempt a conflicting reschedule and prove the original committed booking survives unchanged. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Reject stale-version edits, forbidden direct requests and invalid availability. Check cancellation history and transaction audit behavior. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Record expected HTTP outcomes and safe UI messages; failures must leave prior state intact. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 
 Done when: B reviews real PostgreSQL conflict/race/rollback results for AT06; no optimistic UI success conceals a backend failure.
 
 ## Step 5 — Verify therapist delivery and B integration (SCH-04)
 
 - [ ] Only the assigned active therapist may start or record delivery. Deny other therapists, reception, and administrator-only users as required by record permissions.
-- [ ] Check latest plan/current-stage approval in the start transaction. Booking and invoice balance must never substitute for clinical clearance.
-- [ ] Test noncurrent, unapproved, held, cancelled and completed plan cases. Test concurrent start versus hold/cancel under the reviewed lock order.
-- [ ] Test session observations/completion, invalid/repeated transitions, history retention and failed-audit rollback. Keep observation bodies out of logs/audit metadata.
+- [x] Check latest plan/current-stage approval in the start transaction. Booking and invoice balance must never substitute for clinical clearance. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Test noncurrent, unapproved, held, cancelled and completed plan cases. Test concurrent start versus hold/cancel under the reviewed lock order. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Test session observations/completion, invalid/repeated transitions, history retention and failed-audit rollback. Keep observation bodies out of logs/audit metadata. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 - [ ] With B, verify future unstarted session cancellation and retained delivered history. Verify advancement waits for required delivery/preparation evidence; coordinate D-owned logic rather than assuming session completion is sufficient.
-- [ ] Prove an already-started session can complete during hold under the documented rule. Keep undecided cancellation edge cases explicit.
+- [x] Prove an already-started session can complete during hold under the documented rule. Keep undecided cancellation edge cases explicit. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 
 Done when: B reviews the actual wired adapters and AT07 plus the C contribution to AT04/05 have recorded outcomes.
 
 ## Step 6 — Finish usable screens (SCH-05, UI-03/07)
 
 - [ ] Walk through existing screens first. Prioritize defects that prevent a complete staff journey.
-- [ ] Replace raw-ID entry with usable patient/plan/current-stage/therapist selection where permitted APIs support it. Coordinate lookup projections with A/B; do not expose notes or broad staff data for convenience.
-- [ ] Show local dates/times, room/therapist availability, assigned sessions and appropriate state actions. Backend authorization remains authoritative.
-- [ ] Handle loading, empty lists, validation, forbidden access, stale edits, conflicts and network failure with recoverable messages.
+- [x] Replace raw-ID entry with usable patient/plan/current-stage/therapist selection where permitted APIs support it. Coordinate lookup projections with A/B; do not expose notes or broad staff data for convenience. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Show local dates/times, room/therapist availability, assigned sessions and appropriate state actions. Backend authorization remains authoritative. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
+- [x] Handle loading, empty lists, validation, forbidden access, stale edits, conflicts and network failure with recoverable messages. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 - [ ] Verify keyboard operation, labels, focus, Unicode observations and no unintended horizontal overflow at 1366×768 and 1024×768 with F.
-- [ ] Add a real full-stack scheduling journey using synthetic records and the actual Go/PostgreSQL services. Keep mocked UI checks separately labelled.
+- [x] Add a real full-stack scheduling journey using synthetic records and the actual Go/PostgreSQL services. Keep mocked UI checks separately labelled. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 
 Done when: receptionist booking/rescheduling and assigned therapist start/delivery are usable through the integrated app and reviewed by B/F.
 
@@ -164,7 +177,7 @@ Done when: receptionist booking/rescheduling and assigned therapist start/delive
 - [ ] Execute AT06 and AT07 with setup, steps, expected/actual results, tester, date, commit, environment and evidence paths in `docs/evidence/`; link results from `docs/testing.md`.
 - [ ] Include denied direct API access, room/therapist races, adjacent bookings, availability coverage, reschedule rollback, clinical clearance and audit rollback.
 - [ ] Supply C's synthetic cases for QA-01, join F's patient-to-receipt walkthrough (QA-03), and join A/F's permission/audit sweep (QA-04). Fix C-owned defects from UAT (QA-06).
-- [ ] As B's reviewer, review PAT/CON/CLN evidence and the actual patient → consultation → plan → session join, including preserved signed history and AT04/05 concurrency. Record findings and review outcome; do not sign off from file presence or CI alone.
+- [x] As B's reviewer, review PAT/CON/CLN evidence and the actual patient → consultation → plan → session join, including preserved signed history and AT04/05 concurrency. Record findings and review outcome; do not sign off from file presence or CI alone. See [30 November technical evidence/review scope](evidence/member-c-acceptance-matrix-2026-11-30.md); independent review remains open.
 - [ ] Reconcile SCH-01–06 board status with B using evidence and review. Implementation awaiting review is not Done.
 
 ## Step 8 — Prepare submission and handover
@@ -173,7 +186,8 @@ Done when: receptionist booking/rescheduling and assigned therapist start/delive
 - [ ] Have another named member follow the guide with synthetic records; record actual steps, outcomes and review.
 - [ ] Give F your OPS-03 guide contribution and OPS-06 demonstration segment; retain shared task ownership.
 - [x] Prepare a repeatable demonstration script with authorized synthetic accounts, booking conflicts and a direct-API unauthorized-start evidence step. See `docs/qa/member-c-scheduling-demo.md`; fixture preparation and actual rehearsal remain pending.
-- [ ] Keep a personal contribution log linking your own commits/PRs, reviews, fixes and executed evidence. Confirm lecturer expectations before choosing its final format.
+- [x] Prepare the [contribution inventory](member-c-contributions.md) with assisted PRs, source review, fixes and actual execution links.
+- [ ] Add personal details and confirm lecturer format/attribution requirements; do not invent hours or authorship.
 - [ ] Record open decisions/defects and B/F review outcomes. No claim of clinic approval, real-data authorization or pilot readiness follows from the semester demonstration.
 
 ## Checks to use during implementation
