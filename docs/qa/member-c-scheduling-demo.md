@@ -2,7 +2,7 @@
 
 Prepared 30 November 2026. C owns this OPS-03/OPS-06 contribution; B reviews scheduling/clinical content and F coordinates the group's demonstration. Related SCH-01–06; supports AT06/07/15 rehearsal without replacing acceptance evidence. Use the [staff guide](../guides/member-c-scheduling.md).
 
-Status: script prepared and source-checked; **manual rehearsal not executed**. Automated evidence remains in the existing [lookup record](../evidence/member-c-booking-lookups-2026-11-29.md); it is not evidence that another member followed this script.
+Status: script prepared and source-checked; **manual rehearsal not executed**. Automated lookup evidence is attached to [PR #107](https://github.com/thimira20011/AyurFlow/pull/107); it is not evidence that another member followed this script.
 
 ## Prepare before presenting
 
