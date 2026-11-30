@@ -12,14 +12,15 @@ async function post(api: APIRequestContext, path: string, status: number, data?:
   return response.json();
 }
 
-test("SCH-05: reception books through real patient, current-stage and therapist selectors", async ({ browser, playwright }) => {
+test("SCH-05/07: reception books and reschedules; assigned therapist delivers through real screens", async ({ browser, playwright }) => {
   const fixture = JSON.parse(readFileSync("../.cache/auth-e2e/fixture.json", "utf8")) as { accounts: Record<string, string>; password: string; prefix: string };
   const receptionBrowser = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+  const therapistBrowser = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
   const reception = receptionBrowser.request;
   const others: APIRequestContext[] = [];
   async function login(role: string) {
-    const api = role === "receptionist" ? reception : await playwright.request.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
-    if (api !== reception) others.push(api);
+    const api = role === "receptionist" ? reception : role === "therapist" ? therapistBrowser.request : await playwright.request.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+    if (api !== reception && api !== therapistBrowser.request) others.push(api);
     const response = await api.post("/api/v1/auth/login", { headers: { Origin: origin }, data: { loginIdentifier: fixture.accounts[role], password: fixture.password } });
     expect(response.status()).toBe(200);
     return { api, id: (await response.json()).staffId as string };
@@ -69,8 +70,45 @@ test("SCH-05: reception books through real patient, current-stage and therapist 
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ planId: plan.id, stageId: stage.id, therapistId: therapist.id, roomId: room.id, status: "booked" });
     expect(saved[0].observations).toBeNull();
+    const sessionId = saved[0].id;
+    const bookingCard = page.getByRole("listitem").filter({ hasText: `Patient ${patient.id}` });
+    await bookingCard.getByRole("button", { name: "Reschedule", exact: true }).click();
+    await expect(form.getByLabel("Patient ID", { exact: true })).toHaveValue(patient.id);
+    await expect(form.getByLabel("Patient ID", { exact: true })).toBeDisabled();
+    await form.getByLabel("Start · Asia/Colombo").fill(`${day}T11:00`);
+    await form.getByLabel("End · Asia/Colombo").fill(`${day}T11:30`);
+    await form.getByRole("button", { name: "Save new slot", exact: true }).click();
+    await expect(page.getByText("Booking moved.", { exact: true })).toBeVisible();
+    const movedResponse = await reception.get(`/api/v1/sessions?${new URLSearchParams({ start: startsAt, end: endsAt })}`);
+    expect(movedResponse.status()).toBe(200);
+    const moved = (await movedResponse.json()).items.find((item: { id: string }) => item.id === sessionId);
+    expect(moved).toMatchObject({ patientId: patient.id, planId: plan.id, stageId: stage.id, status: "booked", version: saved[0].version + 1 });
+    expect(Date.parse(moved.startsAt)).toBe(Date.parse(`${day}T11:00:00+05:30`));
+
+    const therapistPage = await therapistBrowser.newPage();
+    await therapistPage.goto("/scheduling");
+    await therapistPage.getByLabel("Clinic date").fill(day);
+    const deliveryCard = therapistPage.getByRole("listitem").filter({ hasText: `Patient ${patient.id}` });
+    await deliveryCard.getByRole("button", { name: "Start session", exact: true }).click();
+    await expect(therapistPage.getByText("Session started.", { exact: true })).toBeVisible();
+    await expect(deliveryCard.getByText("In progress", { exact: true })).toBeVisible();
+    await deliveryCard.getByRole("button", { name: "Record completion", exact: true }).click();
+    const observation = "Synthetic delivery only · නිමාලි · சிகிச்சை";
+    await deliveryCard.getByLabel("Delivery observations").fill(observation);
+    await deliveryCard.getByRole("button", { name: "Complete session", exact: true }).click();
+    await expect(therapistPage.getByText("Delivery recorded.", { exact: true })).toBeVisible();
+    await expect(deliveryCard.getByText("Completed", { exact: true })).toBeVisible();
+    const deliveredResponse = await therapist.api.get(`/api/v1/sessions?${new URLSearchParams({ start: startsAt, end: endsAt })}`);
+    expect(deliveredResponse.status()).toBe(200);
+    const delivered = (await deliveredResponse.json()).items.find((item: { id: string }) => item.id === sessionId);
+    expect(delivered).toMatchObject({ status: "completed", observations: observation, version: moved.version + 2 });
+    await page.getByRole("button", { name: "Refresh schedule", exact: true }).click();
+    await expect(bookingCard.getByText("Completed", { exact: true })).toBeVisible();
+    await expect(bookingCard.getByText(observation, { exact: false })).toHaveCount(0);
+    await expect(bookingCard.getByRole("button", { name: "Reschedule", exact: true })).toHaveCount(0);
   } finally {
     await receptionBrowser.close();
+    await therapistBrowser.close();
     await Promise.all(others.map(api => api.dispose()));
   }
 });
