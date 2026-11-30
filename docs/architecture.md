@@ -1,15 +1,38 @@
-# Architecture baseline
+# Architecture
 
-Browser → Next.js App Router → `/api/v1` Go/Gin modular monolith → PostgreSQL through pgx v5/pgxpool. Six functional modules share one application and database. Auth and audit are cross-module foundations. No Redis or gateway SDK is required.
+AyurFlow is a single-clinic application. The Next.js App Router serves the staff workspace. Go/Gin handles business operations behind the versioned API, and PostgreSQL stores committed records through pgx v5 and pgxpool.
 
-Within a module, `handler.go` translates transport inputs/results, `service.go` enforces authorization, workflow and transaction boundaries, and `repository.go` implements parameterized database access. Introduce these files with working behavior rather than empty methods. Shared clinical clearance is an explicit service contract between clinical and scheduling.
+```mermaid
+flowchart LR
+    Staff[Staff browser] -->|HTTPS| Web[Next.js staff workspace]
+    Web -->|"/api/v1 rewrite"| API[Go / Gin API]
+    API -->|pgxpool| DB[(PostgreSQL)]
+```
 
-Patient → encounter/plan → session → preparation → actual batch consumption provides traceability. Patient → invoice → receipt is the billing path. Clinical clearance never depends on invoice balance. Reports use committed records and restricted fields.
+## Request and data flow
 
-Store instants in UTC and display Asia/Colombo. Money uses integer LKR minor units; grams use fixed-precision decimals with scale/rounding pending DEC03. Server-generated stored IDs and operation IDs for consumption/receipt retries require database uniqueness. Booking intervals use `[start,end)` and database exclusion constraints for room and therapist separately.
+1. The frontend sends requests to `/api/v1` on the same origin. Next.js forwards them to the API using its server-side `BACKEND_URL`.
+2. Go HTTP handlers parse requests and translate service outcomes into status codes and API responses. Shared middleware checks staff sessions and CSRF on protected writes.
+3. Module services check role and record access, enforce workflow rules, and own transaction boundaries. Repositories and service queries use parameterized SQL.
+4. For critical writes, the audit event commits in the same transaction as the business change. An audit failure rolls the write back.
 
-Implemented foundation: API configuration, pgx pool, liveness/readiness, a migration runner, identity/audit storage, role catalog, shared frontend shell and six planned module pages. Business routes, credentials, permissions, audit immutability, module schemas, transaction services and reports are pending. The presence of a role or session table does not establish working security.
+| Workflow | Relationships and boundaries |
+| --- | --- |
+| Patient care | A patient can have consultations and a care plan. Clinical record access depends on explicit patient assignment. Signed consultations retain dated corrections. |
+| Scheduling and delivery | Bookings link a patient, plan stage, room, and therapist. Room and therapist exclusions enforce non-overlapping active bookings. Session start checks the therapist assignment and clinical clearance. |
+| Inventory and preparation | Preparations keep an immutable snapshot of the recipe and required quantities. Only confirmed consumption changes stock in this workflow and creates batch-to-patient traceability. |
+| Billing | Invoices link to patients, and receipts link to issued invoices. Clinical clearance is independent of payment state. |
+| Reporting | Outstanding invoices, stock balances, and confirmed-use traces have separate backend access rules. Reports draw from committed records. |
 
-Versions are pinned in package manifests and Dockerfiles. Next.js 16.3.8 was selected against the [September 2026 security release](https://nextjs.org/blog). Go dependencies use the current official module registry releases at scaffold creation. Update pins deliberately and verify the application after updates. Container image digests and production role separation remain release tasks.
+## Shared conventions
 
-The Next.js React ESLint plugin currently declares compatibility through ESLint 9; ESLint 9.39.5 is pinned so lint checks work without overriding peer requirements. The registry marks that release unsupported. Review an upstream-compatible lint-toolchain update during Sprint 1 before pilot delivery.
+- Store instants in UTC and display them in `Asia/Colombo`. Store money in integer LKR minor units and grams at fixed decimal precision. See the [decision register](decisions.md) for the DEC03 and DEC04 business rules and their review status.
+- Treat booking windows as half-open intervals, `[start, end)`. Adjacent bookings can share a boundary time.
+- Use operation IDs for receipt and consumption retries. The server checks the retry against the original operation before returning its outcome.
+- Use opaque server-side sessions and secure cookies. Clinical access requires the applicable assignment independently of staff administration. Logs and audit views omit credentials, session secrets, and clinical note bodies.
+
+## Configuration and deployment
+
+[Development Compose](../compose.yaml) provides loopback HTTP, PostgreSQL, and automatic migration ordering. [Pilot Compose](../deploy/README.md) puts Caddy at the public boundary and uses separate migration and application database privileges. The [hosted setup record](../deploy/neon.md) describes the Render and Neon synthetic environment.
+
+[Database migrations](../backend/db/README.md) · [OpenAPI](api/openapi.yaml) · [API contract notes](api/README.md) · [Test and acceptance evidence](testing.md)

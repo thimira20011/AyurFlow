@@ -1,9 +1,16 @@
 # Contributing
 
-Use small reviewed changes and one accountable owner per task. A-F are proposed ownership slots, not confirmed assignments to named students. Default branch names use `codex/` for agent-created branches.
+Start with the [development setup](README.md#quick-start) and [task board](docs/task-board.md). Each change should have one accountable owner and a reviewer.
 
-For a feature, update its Go handler/service/repository, migration, OpenAPI contract, frontend integration and meaningful tests together. Coordinate migration numbers and shared contracts before changing them. Use parameterized SQL and keep critical business changes and their audit insert in the same transaction.
+## Make the change
 
-Protected endpoints must enforce backend role and record permissions. Administrator alone is not clinical permission. Add CSRF and opaque server-side session checks before enabling staff mutation routes. Never log note bodies, passwords, cookies or session tokens.
+1. Branch from the current `dev` and keep the change focused on its task. Use the `codex/` prefix for agent-created branches.
+2. Check the [implementation plan](docs/implementation-plan.md) and [decision register](docs/decisions.md) before changing shared behavior. Coordinate new migration numbers and shared API contracts with the affected module owners.
+3. Update the affected backend, frontend, tests, and documentation together. Add new numbered, forward-only migrations for schema changes. Publish reviewed endpoint changes in [OpenAPI](docs/api/openapi.yaml).
+4. Keep protected operations behind backend session, role, and record checks. Use CSRF protection for staff mutations and write critical audit events in the same transaction as the business change. Keep secrets, clinical notes, and real patient data out of Git and test evidence.
 
-Use synthetic fixtures. Run relevant checks before review; record failed acceptance cases honestly. Booking/stock/receipt concurrency requires real PostgreSQL evidence. Do not add gateways, FEFO, reservations, refunds, recursive recipes, multi-clinic tenancy or offline synchronization to this baseline.
+## Verify and open a pull request
+
+Run `./scripts/check.ps1` or the relevant commands from the [CI and test guide](docs/ci-and-test-guide.md). Use synthetic fixtures and disposable PostgreSQL for migration, concurrency, and transaction checks.
+
+Open the PR against `dev`. Include the task ID and intended behavior, the checks you ran and their results, any migrations or configuration required, and outstanding review or acceptance steps. Link the [acceptance evidence](docs/testing.md) when the change supports an SRS acceptance test.
