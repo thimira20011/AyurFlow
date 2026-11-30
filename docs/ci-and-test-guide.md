@@ -15,9 +15,12 @@ Source evidence is [the failed merged security workflow](https://github.com/thim
 | `backend` | Parse/format all Go files, verify tidy module files, vet, all unit tests with race detection and shuffled order, static analysis, build every package/command. |
 | `integration` | Start disposable PostgreSQL 17, migrate real schemas, execute all Go packages with the `integration` tag and race detector, reject skipped tests or an empty integration suite, retain JSON results. |
 | `security` | Run a pinned `govulncheck` against reachable backend code. |
-| `frontend` | Clean install from the committed lockfile, verify it remains unchanged, lint, TypeScript and production build. This does not claim browser/E2E coverage. |
+| `frontend` | Install from the committed lockfile, check for dependency-file changes, run lint, unit tests, TypeScript, the production build, and Chromium tests with synthetic API responses. |
+| `auth-browser` | Build Next.js and run real browser and API flows through local HTTPS, Go, and migrated PostgreSQL. |
+| `deployment` | Check pilot port exposure, secrets isolation, and HTTPS proxy configuration. |
+| `backups` | Verify encrypted recovery and restore guards on a disposable PostgreSQL instance. |
 
-The workflow runs on pushes and PRs. A syntax error, dependency mismatch, database failure or test failure must fail its job; fix the cause rather than removing the gate. Coverage/results artifacts are diagnostic evidence, not a coverage target or a claim that unimplemented workflows are tested.
+The [project checks workflow](../.github/workflows/ci.yml) runs on pushes and PRs. Two additional workflows exercise [clean startup and persistence](../deploy/verification/README.md) and the [AT14 performance baseline](evidence/member-a-at14-2026-11-26.md). Use job logs and artifacts to diagnose failures and the [acceptance register](testing.md) to record reviewed SRS evidence.
 
 ## Add backend tests with each feature
 
@@ -78,6 +81,7 @@ npm --version
 Set-Location frontend
 npm ci
 npm run lint
+npm test
 npm run typecheck
 npm run build
 ```
@@ -92,4 +96,4 @@ For a toolchain upgrade, update `.nvmrc`, package/lock engine metadata, `package
 
 From `backend`: `go test ./...`, `go vet ./...`, `go build ./...`; with a disposable `TEST_DATABASE_URL`, run `go test -tags=integration -shuffle=on -count=1 ./...`. On a supported C toolchain add `-race`; the Windows toolchain on the original verification machine cannot build 64-bit cgo, so Linux CI supplies that check.
 
-From `frontend`: use `npm ci` before lint/typecheck/build to detect lockfile problems. Use the Node version pinned in the workflow. `scripts/check.ps1` runs local checks and database tests when `TEST_DATABASE_URL` is configured.
+From `frontend`, install Chromium with `npx playwright install chromium` and run `npm run test:browser` after the build. For tests against the real API and database, follow the [full-stack fixture setup](../frontend/tests/fullstack/README.md). From the repository root, `./scripts/check.ps1` runs the local checks and includes PostgreSQL integration tests when `TEST_DATABASE_URL` is configured.
