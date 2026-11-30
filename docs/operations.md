@@ -83,6 +83,8 @@ Before pilot/handover, record DEC06 pilot host/funding, monitoring and support c
 
 ## OPS-03 walkthrough and handover
 
+For C's module, use the [scheduling staff guide](guides/member-c-scheduling.md) and [synthetic demonstration/rehearsal record](qa/member-c-scheduling-demo.md). The selector flow requires the version containing PR #107. These documents are authored preparation; B/F review, an independent named-member walkthrough and handover acknowledgement remain pending.
+
 Member F or another named member must follow setup/migrations, synthetic sign-in, account creation/role change/disable, failure handling and the outage/re-entry procedure in a disposable environment. Use a rehearsal for steps needing a clinic paper process; mark unavailable steps pending. Do not interrupt a shared deployment to create an outage test. The broader AT17 clean-start/restart evidence belongs to OPS-04, and the isolated restore belongs to OPS-02/AT16.
 
 For OPS-03/06 and the QA-03 walkthrough, use separate synthetic staff sessions and carry the IDs returned by each step into the next role. Start with the [linked journey fixture](qa/patient-to-receipt-fixture.md). Record the release commit and the expected and observed outcome for each handoff.
