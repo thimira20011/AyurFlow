@@ -49,6 +49,13 @@ This is an execution checklist, not an acceptance claim. Unchecked items require
 - [x] Write the [scheduling staff guide](guides/member-c-scheduling.md), source-checking roles, availability, booking, reschedule/cancel, delivery, errors and known limits. Selector instructions explicitly require the version containing PR #107.
 - [x] Prepare the [timed synthetic demo and rehearsal record](qa/member-c-scheduling-demo.md), including independent room/therapist conflicts, adjacency, retained reschedule state, delivery and a direct-API denial evidence step.
 - [ ] Another named member rehearses the guide; B/F review it, record actual outcomes and defects, and acknowledge F's handover. These authored documents do not close OPS-03/OPS-06 or establish AT acceptance.
+## Progress — 29 November 2026: booking stage and therapist lookups
+
+- [x] Record the user's explicit synthetic-development authorization for minimal scheduling lookups; implement protected, paginated current-stage and therapist-label projections without exposing clinical notes or staff administration.
+- [x] Replace raw new-booking plan/stage inputs with one linked choice; show therapist account labels, paginated options, recoverable lookup failures and stale-response guards. Preserve immutable reschedule references.
+- [x] Save four separate editable [Figma lookup drafts](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=202-644); retain completed group designs. Pass local lint/type/build, 23 unit and 67 mocked browser checks.
+- [x] Author real PostgreSQL protected lookup/projection/pagination tests and a browser → API → PostgreSQL selector booking journey. See [contract](api/member-c-booking-lookups.md) and [execution record](evidence/member-c-booking-lookups-2026-11-29.md).
+- [ ] Attach CI execution outcomes and obtain independent A/B/F review; SCH-05 remains In progress until required acceptance is complete. PR #106 remains an unmerged dependency at authoring time.
 
 ## Read first and understand the starting point
 

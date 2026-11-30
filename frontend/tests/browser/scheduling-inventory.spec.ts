@@ -3,6 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 async function session(page: Page, role: "receptionist" | "dispensary") {
   await page.route("**/api/v1/**", route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/scheduling/booking-stages") return route.fulfill({ json: { items: [{ planId: "synthetic-plan", stageId: "synthetic-stage", stageLabel: "Preparatory" }], nextAfterPlanId: null } });
+    if (path === "/api/v1/scheduling/therapists") return route.fulfill({ json: { items: [{ id: "synthetic-therapist", label: "therapist.demo" }], nextAfterId: null } });
     if (path === "/api/v1/auth/session") return route.fulfill({ json: {
       staffId: "synthetic-staff", roles: [role], csrfToken: "synthetic-csrf",
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
@@ -91,8 +93,7 @@ test("booking time error is announced and linked to the end-time field", async (
   await booking.getByLabel("Patient name or code").fill("Demo");
   await booking.getByRole("button", { name: "Search patients", exact: true }).click();
   await booking.getByRole("button", { name: "Select Demo Patient · AYUR-PT-00001", exact: true }).click();
-  await booking.getByLabel("Plan ID").fill("synthetic-plan");
-  await booking.getByLabel("Stage ID").fill("synthetic-stage");
+  await booking.getByLabel("Eligible plan / current stage", { exact: true }).selectOption("synthetic-stage");
   await booking.getByLabel("Room", { exact: true }).selectOption("room-1");
   await booking.getByLabel("Therapist", { exact: true }).selectOption("synthetic-therapist");
   await booking.getByLabel("Start · Asia/Colombo").fill("2026-11-10T10:00");
