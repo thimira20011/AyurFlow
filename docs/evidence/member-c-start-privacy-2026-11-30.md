@@ -2,7 +2,9 @@
 
 SCH-04/SCH-06; SRS scheduling role/record protection and AT07/13 support. C owns the fix; B reviews with A/F security review pending. Source inspection found that an unrelated active therapist's Start request read the session's plan/stage and checked clearance before checking assignment. With an active approved plan this returned generic 404 after assignment rejection, but held/unapproved/noncurrent plans could return 409 first, disclosing clearance-dependent behaviour.
 
-The initial session lookup now filters by validated actor assignment before clinical clearance. The existing locked-session assignment/link recheck remains before mutation, and plan/stage locks still precede session locks. No new permission, migration, public route or clinical rule is introduced.
+The initial session preview now checks validated actor assignment before clinical clearance. The existing locked-session assignment/link recheck remains before mutation, and plan/stage locks still precede session locks. Known unrelated sessions retain the service's ErrForbidden result, while unknown sessions retain ErrNotFound; both map to the same privacy-preserving HTTP 404. No new permission, migration, public route or clinical rule is introduced.
+
+The first CI execution caught a service-contract regression: filtering the initial lookup returned ErrNotFound for a known unrelated session, while the existing service integration test expects ErrForbidden. Moving the assignment comparison before clearance preserves that contract and generic HTTP outcome without relaxing access. The first failed runs remain part of the PR's history; final execution must pass before merge.
 
 `TestSchedulingStartRecordPrivacyIntegration` creates isolated real PostgreSQL/authenticated HTTP fixtures for active, held, cancelled, completed, unapproved and noncurrent plan states. Unrelated therapist, administrator-only and clinician-only requests must return generic 404 without record IDs and without session/audit changes. For noneligible states the assigned therapist still receives 409 with no write. Existing race and delivery suites remain required.
 
