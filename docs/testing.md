@@ -177,3 +177,9 @@ TASK-SCH-04/SCH-06; C owner, B reviewer pending. [Reproduction, expected outcome
 ## Member C booking patient selection — 29 November 2026
 
 TASK-SCH-05; SRS SCH-01–06 and partial AT06/AT15 support. C owner, B reviewer; F UI review pending. [Setup, expected/actual outcomes and PR execution attachment](evidence/member-c-booking-patient-selection-2026-11-29.md) covers explicit name/code patient selection, cleared plan/stage references on patient change, Unicode/keyboard operation, stale search rejection, failures, session expiry, preserved recovery drafts and immutable patient selection during reschedule. Mocked browser checks do not establish actual Go/PostgreSQL end-to-end acceptance. Plan/current-stage/therapist lookup projections and independent review remain open.
+
+## Member C consolidated verification and handover — 30 November 2026
+
+The [technical acceptance matrix](evidence/member-c-acceptance-matrix-2026-11-30.md) records exact setup/version, expected/actual outcomes and inspected CI links at bcb40ca5beb7db3df69fd7aca0f050506a2c1838 (PR #109): all 16 check-runs passed, with 23 unit, 67 mocked-browser and 26 real full-stack cases. The extended real selector/reschedule/delivery journey and lookup policy boundaries passed. The matrix separates those results from PR #110's Start privacy correction, pending independent reviews, named staff rehearsal and clinic decisions.
+
+C's [QA examples](qa/member-c-examples.md), [B-module source review](audits/member-c-clinical-review-2026-11-30.md), [contribution inventory](member-c-contributions.md) and existing [guide/demo](guides/member-c-scheduling.md) form the prepared handover packet. Formal AT06/07/13/15 acceptance is not asserted by documentation or automated results alone.
