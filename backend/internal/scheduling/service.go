@@ -432,12 +432,15 @@ func (s *Service) Start(ctx context.Context, actor, id string) (Session, error) 
 		if err := requireRole(ctx, tx, actor, "therapist"); err != nil {
 			return err
 		}
-		var planID, stageID string
-		if err := tx.QueryRow(ctx, `SELECT plan_id::text,stage_id::text FROM therapy_sessions WHERE id=$1`, id).Scan(&planID, &stageID); err != nil {
+		var planID, stageID, assignedTherapist string
+		if err := tx.QueryRow(ctx, `SELECT plan_id::text,stage_id::text,therapist_id::text FROM therapy_sessions WHERE id=$1`, id).Scan(&planID, &stageID, &assignedTherapist); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
 			return err
+		}
+		if assignedTherapist != actor {
+			return ErrForbidden
 		}
 		if err := clinical.RequireSessionClearance(ctx, tx, planID, stageID); err != nil {
 			return ErrConflict
