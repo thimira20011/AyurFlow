@@ -45,3 +45,8 @@ The user (Member A) explicitly approved the provisional access rules for this im
 The user chose to **keep session expiry/throttling settings explicitly configured** rather than adopt draft defaults. DEC07 remains pending team/F review; the auth feature remains disabled unless every existing policy setting is supplied. No recovery policy or production timeout was silently selected.
 
 Member A's [shared API and security contract draft](api/shared-contract.md) lists candidate session, throttling, recovery, CSRF, error and retry conventions with examples and a reviewer table. All DEC07 choices remain **pending** until A and the team record selected values, reviewer names and date here. No auth route or acceptance test may treat the candidate values as approved configuration.
+
+
+## Scheduling lookup synthetic-development authorization — 29 November 2026
+
+The user (Member C) explicitly selected **"Allow these minimal scheduling lookups"** after reviewing the requested scope: reception may see eligible plan/current-stage IDs and labels, plus active therapist login labels for scheduling. Consultation text, notes, checklists and account-management details stay hidden. This authorizes synthetic-development implementation of the [minimal scheduling projections](api/member-c-booking-lookups.md), with active receptionist checks and existing-patient scope, without borrowing full clinical-plan or administrator staff access. Booking/start transaction checks remain authoritative. Independent A/B/F review, clinic approval, real-data authorization and DEC02/05/07/08 release gates remain open.

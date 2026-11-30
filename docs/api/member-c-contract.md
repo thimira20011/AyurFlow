@@ -114,3 +114,7 @@ Every event is inserted in the caller's business transaction. Audit failure roll
 Prioritize these follow-ups: empty list consistency and usable patient/plan/therapist selection (SCH-05), independent room-only/therapist-only overlap and adjacent-slot tests (SCH-03/06), booking versus availability-change race evidence (SCH-02/06), and real full-stack AT06/07 journeys. Resolve pagination/truncation and lifecycle edge cases with the accountable reviewers before changing policy.
 
 Existing executable evidence lives in scheduling `service_integration_test.go`, `qa04_integration_test.go`, protected HTTP tests and frontend browser cases. The [9 November record](../evidence/scheduling-inventory-workflows-2026-11-09.md) labels historical checks and their limits. This draft is complete as C's authored SET-06 contribution; shared SET-06 and all feature acceptance remain open until review and integration evidence pass.
+
+## Follow-up booking lookup review packet — 29 November 2026
+
+[Minimal plan/current-stage and therapist lookup proposal](member-c-booking-lookups.md) prepares the next SCH-05 selector slice with exact projected fields, role/record scope, pagination, error handling, separate Figma states and planned permission/integrity/UI cases. These two read routes are implemented under explicit user authorization for synthetic development on 29 November 2026. Full clinical and staff-administration permissions are unchanged. Independent projection review remains open. Shared SET-06 acceptance and A/B/F review remain open.

@@ -11,6 +11,8 @@ const longReference = "AYUR-" + "B".repeat(145);
 async function openAs(page: Page, role: string, path: string) {
   await page.route("**/api/v1/**", async route => {
     const { pathname } = new URL(route.request().url());
+    if (pathname === "/api/v1/scheduling/booking-stages") return route.fulfill({ json: { items: [{ planId: "synthetic-plan", stageId: "synthetic-stage", stageLabel: "Preparatory" }], nextAfterPlanId: null } });
+    if (pathname === "/api/v1/scheduling/therapists") return route.fulfill({ json: { items: [{ id: "therapist-1", label: "therapist.demo" }], nextAfterId: null } });
     if (route.request().method() !== "GET") throw new Error(`Unexpected mutation: ${pathname}`);
     if (pathname === "/api/v1/auth/session") return route.fulfill({ json: {
       staffId: "synthetic-staff", roles: [role], csrfToken: "synthetic-csrf",
@@ -79,8 +81,7 @@ for (const width of [1366, 1024]) {
       await patientChoice.focus();
       await expectVisibleFocus(patientChoice);
       await patientChoice.press("Enter");
-      await booking.getByLabel("Plan ID").fill("synthetic-plan");
-      await booking.getByLabel("Stage ID").fill("synthetic-stage");
+      await booking.getByLabel("Eligible plan / current stage", { exact: true }).selectOption("synthetic-stage");
       await booking.getByRole("combobox", { name: "Room", exact: true }).selectOption("room-1");
       await booking.getByRole("combobox", { name: "Therapist", exact: true }).selectOption("therapist-1");
       await booking.getByLabel("Start · Asia/Colombo").fill("2026-11-10T10:00");

@@ -11,6 +11,8 @@ async function fixture(page: Page, role = "receptionist") {
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/api/v1/**", async route => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/scheduling/booking-stages") return route.fulfill({ json: { items: [{ planId: "synthetic-plan", stageId: "synthetic-stage", stageLabel: "Preparatory" }], nextAfterPlanId: null } });
+    if (url.pathname === "/api/v1/scheduling/therapists") return route.fulfill({ json: { items: [{ id: "therapist-1", label: "therapist.demo" }], nextAfterId: null } });
     if (url.pathname === "/api/v1/auth/session") return route.fulfill({ json: {
       staffId: "synthetic-staff", roles: [role], csrfToken: "synthetic-csrf", expiresAt: new Date(Date.now() + 120_000).toISOString(),
     } });
@@ -37,8 +39,7 @@ async function fixture(page: Page, role = "receptionist") {
 
 async function fillReferences(page: Page) {
   const form = page.getByRole("group", { name: "Session booking", exact: true });
-  await form.getByLabel("Plan ID", { exact: true }).fill("synthetic-plan");
-  await form.getByLabel("Stage ID", { exact: true }).fill("synthetic-stage");
+  await form.getByLabel("Eligible plan / current stage", { exact: true }).selectOption("synthetic-stage");
   await form.getByLabel("Room", { exact: true }).selectOption("room-1");
   await form.getByLabel("Therapist", { exact: true }).selectOption("therapist-1");
   await form.getByLabel("Start · Asia/Colombo").fill("2026-12-01T10:00");
@@ -75,19 +76,16 @@ test("search results alone cannot submit a booking; changing the patient clears 
   const { state, form } = await fixture(page);
   await form.getByLabel("Patient name or code").fill("AYUR-PT-00001");
   await form.getByRole("button", { name: "Search patients", exact: true }).click();
-  await fillReferences(page);
-  await form.getByRole("button", { name: "Book session", exact: true }).click();
+  await form.evaluate(group => group.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   await expect(form.getByLabel("Patient name or code")).toBeFocused();
   await expect(form.getByRole("alert")).toHaveText("Search and select a patient before booking.");
   expect(state.writes).toHaveLength(0);
   await form.getByRole("button", { name: `Select ${patients[0].displayName} · ${patients[0].patientCode}`, exact: true }).click();
-  await expect(form.getByLabel("Plan ID", { exact: true })).toHaveValue("");
-  await expect(form.getByLabel("Stage ID", { exact: true })).toHaveValue("");
+  await expect(form.getByLabel("Eligible plan / current stage", { exact: true })).toHaveValue("");
   await fillReferences(page);
   await form.getByLabel("Patient name or code").fill("Another patient");
   await expect(form.getByRole("status")).toHaveText("No patient selected.");
-  await expect(form.getByLabel("Plan ID", { exact: true })).toHaveValue("");
-  await expect(form.getByLabel("Stage ID", { exact: true })).toHaveValue("");
+  await expect(form.getByLabel("Eligible plan / current stage", { exact: true })).toHaveValue("");
   expect(state.writes).toHaveLength(0);
 });
 
@@ -159,4 +157,74 @@ test("therapist workspace does not render or call patient search", async ({ page
   await expect(page.getByRole("heading", { name: "Your assigned sessions." })).toBeVisible();
   await expect(page.getByLabel("Patient name or code")).toHaveCount(0);
   expect(state.searches).toHaveLength(0);
+});
+
+test("lookup pagination offers later stage and named therapist choices without duplicate options", async ({ page }) => {
+  const { state, form } = await fixture(page);
+  await page.route("**/api/v1/scheduling/booking-stages?*", route => {
+    const later = new URL(route.request().url()).searchParams.has("afterPlanId");
+    return route.fulfill({ json: { items: later ? [{ planId: "plan-later", stageId: "stage-later", stageLabel: "Primary" }] : [{ planId: "synthetic-plan", stageId: "synthetic-stage", stageLabel: "Preparatory" }], nextAfterPlanId: later ? null : "synthetic-plan" } });
+  });
+  await page.route("**/api/v1/scheduling/therapists?*", route => {
+    const later = new URL(route.request().url()).searchParams.has("afterId");
+    return route.fulfill({ json: { items: later ? [{ id: "therapist-1", label: "therapist.demo" }, { id: "therapist-later", label: "therapist.later" }] : [{ id: "therapist-1", label: "therapist.demo" }], nextAfterId: later ? null : "therapist-1" } });
+  });
+  await page.getByRole("button", { name: "Refresh schedule" }).click();
+  await form.getByLabel("Patient name or code").fill("Demo");
+  await form.getByRole("button", { name: "Search patients", exact: true }).click();
+  await form.getByRole("button", { name: `Select ${patients[0].displayName} · ${patients[0].patientCode}`, exact: true }).click();
+  await form.getByRole("button", { name: "Load more stages" }).press("Enter");
+  await form.getByRole("button", { name: "Load more therapist accounts" }).press("Enter");
+  await fillReferences(page);
+  await form.getByLabel("Eligible plan / current stage").selectOption("stage-later");
+  await form.getByLabel("Therapist", { exact: true }).selectOption({ label: "therapist.later" });
+  await expect(form.getByLabel("Therapist", { exact: true }).getByRole("option", { name: "therapist.demo", exact: true })).toHaveCount(1);
+  await form.getByRole("button", { name: "Book session", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(state.writes[0]).toMatchObject({ planId: "plan-later", stageId: "stage-later", therapistId: "therapist-later" });
+});
+
+test("lookup failure and no eligible stage block booking and retry performs reads only", async ({ page }) => {
+  const { state, form } = await fixture(page);
+  let failed = true;
+  await page.route("**/api/v1/scheduling/booking-stages?*", route => route.fulfill({ status: failed ? 503 : 200, json: { items: [], nextAfterPlanId: null } }));
+  await form.getByLabel("Patient name or code").fill("Demo");
+  await form.getByRole("button", { name: "Search patients", exact: true }).click();
+  await form.getByRole("button", { name: `Select ${patients[0].displayName} · ${patients[0].patientCode}`, exact: true }).click();
+  await expect(form.getByRole("alert")).toContainText("Booking stages could not be loaded");
+  await expect(form.getByRole("button", { name: "Book session", exact: true })).toBeDisabled();
+  failed = false;
+  await form.getByRole("button", { name: "Retry booking stages" }).press("Enter");
+  await expect(form.getByText("No eligible current stage. Ask the assigned clinician to review the plan.")).toBeVisible();
+  await expect(form.getByRole("button", { name: "Book session", exact: true })).toBeDisabled();
+  expect(state.writes).toHaveLength(0);
+});
+
+test("obsolete patient stage responses cannot replace newer choices", async ({ page }) => {
+  const { form } = await fixture(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let paused = false;
+  await page.route("**/api/v1/scheduling/booking-stages?*", async route => {
+    const old = new URL(route.request().url()).searchParams.get("patientId") === patients[0].id;
+    if (old) { paused = true; await gate; }
+    await route.fulfill({ json: { items: [{ planId: old ? "plan-old" : "plan-new", stageId: old ? "stage-old" : "stage-new", stageLabel: "Preparatory" }], nextAfterPlanId: null } }).catch(() => {});
+  });
+  for (const patient of patients) {
+    await form.getByLabel("Patient name or code").fill(patient.patientCode);
+    await form.getByRole("button", { name: "Search patients", exact: true }).click();
+    await form.getByRole("button", { name: `Select ${patient.displayName} · ${patient.patientCode}`, exact: true }).click();
+    if (patient === patients[0]) await expect.poll(() => paused).toBe(true);
+  }
+  await form.getByLabel("Eligible plan / current stage").selectOption("stage-new");
+  release();
+  await expect(form.getByLabel("Eligible plan / current stage")).toHaveValue("stage-new");
+  await expect(form.getByRole("option", { name: /plan-old/ })).toHaveCount(0);
+});
+
+test("changing clinic date clears a previously selected therapist", async ({ page }) => {
+  const { form } = await fixture(page);
+  await form.getByLabel("Therapist", { exact: true }).selectOption("therapist-1");
+  await page.getByLabel("Clinic date").fill("2026-12-02");
+  await expect(form.getByLabel("Therapist", { exact: true })).toHaveValue("");
 });

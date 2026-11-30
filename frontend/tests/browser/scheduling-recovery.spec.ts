@@ -9,6 +9,8 @@ async function scheduleFixture(page: Page) {
   await page.route("**/api/v1/**", async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (path === "/api/v1/scheduling/booking-stages") return route.fulfill({ json: { items: [{ planId: "synthetic-plan", stageId: "synthetic-stage", stageLabel: "Preparatory" }], nextAfterPlanId: null } });
+    if (path === "/api/v1/scheduling/therapists") return route.fulfill({ json: { items: [{ id: "therapist-1", label: "therapist.demo" }], nextAfterId: null } });
     if (path === "/api/v1/auth/session") return route.fulfill({ json: {
       staffId: "synthetic-staff", roles: ["receptionist"], csrfToken: "synthetic-csrf",
       expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
@@ -57,8 +59,7 @@ async function fillBooking(page: Page) {
   await booking.getByLabel("Patient name or code", { exact: true }).fill("Demo Patient");
   await booking.getByRole("button", { name: "Search patients", exact: true }).click();
   await booking.getByRole("button", { name: "Select Demo Patient · AYUR-PT-00001", exact: true }).click();
-  await booking.getByLabel("Plan ID", { exact: true }).fill("synthetic-plan");
-  await booking.getByLabel("Stage ID", { exact: true }).fill("synthetic-stage");
+  await booking.getByLabel("Eligible plan / current stage", { exact: true }).selectOption("synthetic-stage");
   await booking.getByRole("combobox", { name: "Room", exact: true }).selectOption("room-1");
   await booking.getByRole("combobox", { name: "Therapist", exact: true }).selectOption("therapist-1");
   await booking.getByLabel("Start · Asia/Colombo", { exact: true }).fill("2026-11-27T11:00");
@@ -123,8 +124,7 @@ test("rescheduling retains the existing patient and discard starts an unselected
   await expect(booking.getByLabel("Patient name or code", { exact: true })).toHaveCount(0);
   await booking.getByRole("button", { name: "Discard changes", exact: true }).click();
   await expect(booking.getByRole("status")).toHaveText("No patient selected.");
-  await expect(booking.getByLabel("Plan ID", { exact: true })).toHaveValue("");
-  await expect(booking.getByLabel("Stage ID", { exact: true })).toHaveValue("");
+  await expect(booking.getByLabel("Eligible plan / current stage", { exact: true })).toHaveValue("");
   expect(fixture.state.writes).toBe(0);
 });
 

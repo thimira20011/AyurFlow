@@ -44,6 +44,14 @@ This is an execution checklist, not an acceptance claim. Unchecked items require
 - [x] Pass local lint, type/build, 23 unit tests and 63 browser tests; record setup, expected/actual results, screenshots and the corrected initial 401 test expectation in the [patient selector record](evidence/member-c-booking-patient-selection-2026-11-29.md).
 - [ ] Obtain B/F review and attach repository CI outcomes in the associated PR. SCH-05 stays In progress; plan/current-stage/therapist lookup projections and full acceptance remain open.
 
+## Progress — 29 November 2026: booking stage and therapist lookups
+
+- [x] Record the user's explicit synthetic-development authorization for minimal scheduling lookups; implement protected, paginated current-stage and therapist-label projections without exposing clinical notes or staff administration.
+- [x] Replace raw new-booking plan/stage inputs with one linked choice; show therapist account labels, paginated options, recoverable lookup failures and stale-response guards. Preserve immutable reschedule references.
+- [x] Save four separate editable [Figma lookup drafts](https://www.figma.com/design/z0du8yEIF8zoZfemfhbIzo/?node-id=202-644); retain completed group designs. Pass local lint/type/build, 23 unit and 67 mocked browser checks.
+- [x] Author real PostgreSQL protected lookup/projection/pagination tests and a browser → API → PostgreSQL selector booking journey. See [contract](api/member-c-booking-lookups.md) and [execution record](evidence/member-c-booking-lookups-2026-11-29.md).
+- [ ] Attach CI execution outcomes and obtain independent A/B/F review; SCH-05 remains In progress until required acceptance is complete. PR #106 remains an unmerged dependency at authoring time.
+
 ## Read first and understand the starting point
 
 Read [implementation plan](implementation-plan.md), [decisions](decisions.md), [team plan](team-plan.md), [task board](task-board.md), [testing](testing.md), [backend scheduling README](../backend/internal/scheduling/README.md) and [frontend scheduling README](../frontend/src/features/scheduling/README.md). Read the applicable nested AGENTS.md before implementation.
