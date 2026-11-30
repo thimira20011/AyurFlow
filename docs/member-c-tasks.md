@@ -44,6 +44,12 @@ This is an execution checklist, not an acceptance claim. Unchecked items require
 - [x] Pass local lint, type/build, 23 unit tests and 63 browser tests; record setup, expected/actual results, screenshots and the corrected initial 401 test expectation in the [patient selector record](evidence/member-c-booking-patient-selection-2026-11-29.md).
 - [ ] Obtain B/F review and attach repository CI outcomes in the associated PR. SCH-05 stays In progress; plan/current-stage/therapist lookup projections and full acceptance remain open.
 
+## Progress — 30 November 2026: guide and demonstration preparation
+
+- [x] Write the [scheduling staff guide](guides/member-c-scheduling.md), source-checking roles, availability, booking, reschedule/cancel, delivery, errors and known limits. Selector instructions explicitly require the version containing PR #107.
+- [x] Prepare the [timed synthetic demo and rehearsal record](qa/member-c-scheduling-demo.md), including independent room/therapist conflicts, adjacency, retained reschedule state, delivery and a direct-API denial evidence step.
+- [ ] Another named member rehearses the guide; B/F review it, record actual outcomes and defects, and acknowledge F's handover. These authored documents do not close OPS-03/OPS-06 or establish AT acceptance.
+
 ## Read first and understand the starting point
 
 Read [implementation plan](implementation-plan.md), [decisions](decisions.md), [team plan](team-plan.md), [task board](task-board.md), [testing](testing.md), [backend scheduling README](../backend/internal/scheduling/README.md) and [frontend scheduling README](../frontend/src/features/scheduling/README.md). Read the applicable nested AGENTS.md before implementation.
@@ -156,9 +162,10 @@ Done when: receptionist booking/rescheduling and assigned therapist start/delive
 
 ## Step 8 — Prepare submission and handover
 
-- [ ] Write `docs/guides/member-c-scheduling.md`: roles, availability, booking, reschedule/cancel, therapist delivery, common errors and limitations. Have another member follow it with synthetic records.
+- [x] Write `docs/guides/member-c-scheduling.md`: roles, availability, booking, reschedule/cancel, therapist delivery, common errors and limitations. See the guide and 30 November preparation record.
+- [ ] Have another named member follow the guide with synthetic records; record actual steps, outcomes and review.
 - [ ] Give F your OPS-03 guide contribution and OPS-06 demonstration segment; retain shared task ownership.
-- [ ] Prepare a repeatable demonstration with authorized accounts and synthetic data, including a booking conflict and blocked unauthorized start.
+- [x] Prepare a repeatable demonstration script with authorized synthetic accounts, booking conflicts and a direct-API unauthorized-start evidence step. See `docs/qa/member-c-scheduling-demo.md`; fixture preparation and actual rehearsal remain pending.
 - [ ] Keep a personal contribution log linking your own commits/PRs, reviews, fixes and executed evidence. Confirm lecturer expectations before choosing its final format.
 - [ ] Record open decisions/defects and B/F review outcomes. No claim of clinic approval, real-data authorization or pilot readiness follows from the semester demonstration.
 

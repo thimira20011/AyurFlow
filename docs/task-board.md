@@ -131,7 +131,7 @@ Status values: **Pending** = not started; **In progress** = work underway but co
 | TASK-OPS-03 | Usage, outage, API/setup and migration guides | F assembles; each owner writes module | A | In progress | [Assembled staff and operator walkthrough](operations.md#ops-03-walkthrough-and-handover) and [administration guide](guides/member-a-administration.md) available. Named-member rehearsal and independent review pending. |
 | TASK-OPS-04 | Clean startup, migrations, seed and restart | A with F | F | In progress | `codex/ops-04-clean-start`; [isolated pilot-image verification](../deploy/verification/README.md) and [execution record](testing.md#task-ops-04-clean-startup-and-persistence-7-november-2026). Independent walkthrough/review and full AT17 remain open. |
 | TASK-OPS-05 | Data authorization, custody and support decisions | Team lead; A handles operations | Clinic/institution | Pending | — |
-| TASK-OPS-06 | Training, release and handover | F; all owners teach modules | A; clinic recipient | Pending | — |
+| TASK-OPS-06 | Training, release and handover | F; all owners teach modules | A; clinic recipient | Pending | C's [synthetic scheduling demonstration script](qa/member-c-scheduling-demo.md) is prepared. Named-member rehearsal, training delivery, review and recipient handover remain open. |
 
 ## Review rhythm
 
