@@ -225,6 +225,8 @@ test("obsolete patient stage responses cannot replace newer choices", async ({ p
 test("changing clinic date clears a previously selected therapist", async ({ page }) => {
   const { form } = await fixture(page);
   await form.getByLabel("Therapist", { exact: true }).selectOption("therapist-1");
-  await page.getByLabel("Clinic date").fill("2026-12-02");
+  const clinicDate = page.getByLabel("Clinic date");
+  const nextDate = (await clinicDate.inputValue()) === "2026-12-02" ? "2026-12-03" : "2026-12-02";
+  await clinicDate.fill(nextDate);
   await expect(form.getByLabel("Therapist", { exact: true })).toHaveValue("");
 });
