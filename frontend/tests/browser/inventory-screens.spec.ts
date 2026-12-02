@@ -254,14 +254,17 @@ async function setupDispensaryFixture(page: Page, opts?: { failFirstConfirm?: bo
 test("Screen 01 shows eligibility categories, receives and blocks batches without FEFO controls", async ({ page }) => {
   await setupDispensaryFixture(page);
 
-  await expect(page.getByText("1900.000 g")).toBeVisible();
-  await expect(page.getByText("300.000 g")).toBeVisible();
-  await expect(page.getByText("250.000 g")).toBeVisible();
-  await expect(page.getByText("200.000 g")).toBeVisible();
-  await expect(page.getByText("CLN-BATCH-A01")).toBeVisible();
-  await expect(page.getByText("CLN-BATCH-BLK")).toBeVisible();
-  await expect(page.getByText("CLN-BATCH-EXP")).toBeVisible();
-  await expect(page.getByText("CLN-BATCH-UNK")).toBeVisible();
+  const summary = page.getByRole("region", { name: "Inventory summary metrics" });
+  await expect(summary.getByText("1900.000 g", { exact: true })).toBeVisible();
+  await expect(summary.getByText("300.000 g", { exact: true })).toBeVisible();
+  await expect(summary.getByText("250.000 g", { exact: true })).toBeVisible();
+  await expect(summary.getByText("200.000 g", { exact: true })).toBeVisible();
+
+  const batchTable = page.getByRole("region", { name: "Stock batch results" });
+  await expect(batchTable.getByRole("row", { name: /CLN-BATCH-A01/ })).toBeVisible();
+  await expect(batchTable.getByRole("row", { name: /CLN-BATCH-BLK/ })).toBeVisible();
+  await expect(batchTable.getByRole("row", { name: /CLN-BATCH-EXP/ })).toBeVisible();
+  await expect(batchTable.getByRole("row", { name: /CLN-BATCH-UNK/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /FEFO|Auto-pick|Reserve stock/i })).toHaveCount(0);
 
   await page.getByLabel(/Batch reference/).fill("CLN-BATCH-NEW-01");
