@@ -55,7 +55,14 @@ Owner: Member D (`K. I. R. Perera`). Reviewer: Member E. SRS: `INV-01`–`04`, `
 - Frontend (`inventory-live-workflows.tsx`): keeps `operationId` fixed across retries for the active confirmation attempt and displays the committed `Operation ID` in the immutable post-confirmation summary.
 - Automated verification: HTTP replay/header tests (`TestConfirmConsumptionHTTPRoutes`) and real PostgreSQL concurrency/retry tests (`TestTaskINV05UniqueConfirmationAndSafeRetries` covering `D-CON-02`, `D-CON-04`, concurrent same-`operationId` retry serialization, concurrent distinct-`operationId` serialization on one preparation, and rolled-back failed operation recovery).
 
-## Additional implemented slices awaiting D/E review
+## Implemented in `TASK-INV-06`
 
-- `TraceBatch`, `TracePatient`, and stock availability reports (`TASK-INV-06`) remain under D/E slice review.
-- Formal `AT08`–`AT11` acceptance evidence, Member E peer review, and DEC03 clinic review remain open. No production data is used in any tests.
+- Bidirectional traceability & stock availability reports (`consumption.go`, `service.go`, `model.go`, `internal/transport/http/preparations.go`):
+  - `TraceBatchPage` & `TracePatientPage` (`GET /api/v1/reports/inventory/traceability/batches/:id?limit=&cursor=` and `/patients/:id?limit=&cursor=`): keyset cursor pagination (`confirmed_at DESC, preparation_id DESC, batch_id DESC`, bounded `limit` `1..100`, opaque base64 `nextCursor`) over confirmed actual `batch_consumptions` only (excluding unconsumed `"prepared"` snapshots), preserving the 9-field allowlist (`PRE-06`, `REP-01`, `AT11`, resolving the `QA-02` trace pagination handoff).
+  - `StockAvailabilityReport` (`GET /api/v1/reports/inventory/stock?itemId=`): enforces `dispensary` and `report_reader` RBAC inside the read transaction, evaluates `Asia/Colombo` batch eligibility, and returns applied filter metadata (`filterItemId`, `clinicDate`, `generatedAt`), clinic totals, per-item breakdown (`consumableGrams`, `blockedGrams`, `expiredGrams`, `unknownExpiryGrams`, `batchCount`), and batch rows (`REP-01`).
+- Frontend (`frontend/src/features/inventory/api.ts`, `inventory-trace.tsx`): adds `getStockAvailabilityReport`, cursor/limit support on `traceBatch`/`tracePatient`, and **Load next trace page** cursor navigation in `InventoryTrace` while preserving keyboard focus order.
+- Automated verification: HTTP report route tests (`TestInventoryReportHTTPRoutes`) and real PostgreSQL integration tests (`TestTaskINV06TraceabilityAndStockReport` covering `D-TRC-01`, `D-TRC-02`, `D-TRC-03`, multi-page forward/reverse cursor traversal, malformed cursor rejection, unconsumed snapshot exclusion, stock category aggregation, and RBAC denial).
+
+## Remaining review & acceptance gates
+
+- `TASK-INV-07` (UI polish & browser verification) and `TASK-INV-08` (formal `AT08`–`AT11` acceptance evidence), Member E peer review, and DEC03 clinic review remain open. No production data is used in any tests.

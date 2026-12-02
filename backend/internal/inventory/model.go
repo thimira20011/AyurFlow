@@ -106,6 +106,37 @@ type StockBatchPage struct {
 	NextCursor *string            `json:"nextCursor"`
 }
 
+// StockReportTotals reports aggregated stock availability categories in fixed-precision grams (SRS REP-01).
+type StockReportTotals struct {
+	ConsumableGrams    string `json:"consumableGrams"`
+	BlockedGrams       string `json:"blockedGrams"`
+	ExpiredGrams       string `json:"expiredGrams"`
+	UnknownExpiryGrams string `json:"unknownExpiryGrams"`
+}
+
+// StockReportItem reports committed stock totals for one botanical item (SRS REP-01).
+type StockReportItem struct {
+	ItemID             string `json:"itemId"`
+	ItemCode           string `json:"itemCode"`
+	ItemDisplayName    string `json:"itemDisplayName"`
+	Active             bool   `json:"active"`
+	ConsumableGrams    string `json:"consumableGrams"`
+	BlockedGrams       string `json:"blockedGrams"`
+	ExpiredGrams       string `json:"expiredGrams"`
+	UnknownExpiryGrams string `json:"unknownExpiryGrams"`
+	BatchCount         int    `json:"batchCount"`
+}
+
+// StockAvailabilityReport is the response for GET /api/v1/reports/inventory/stock (SRS REP-01).
+type StockAvailabilityReport struct {
+	GeneratedAt  time.Time         `json:"generatedAt"`
+	ClinicDate   string            `json:"clinicDate"`
+	FilterItemID *string           `json:"filterItemId"`
+	Totals       StockReportTotals `json:"totals"`
+	Items        []StockReportItem `json:"items"`
+	Batches      []StockBatch      `json:"batches"`
+}
+
 // CreateItemRequest is the payload for POST /api/v1/inventory/items.
 type CreateItemRequest struct {
 	Code        string `json:"code"`

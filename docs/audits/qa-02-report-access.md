@@ -47,7 +47,7 @@ Initial [CI run 44045591552](https://github.com/thimira20011/AyurFlow/actions/ru
 ## Handoffs and limits
 
 - The 26 November follow-up adds a dedicated read-only inventory report for `report_reader` and `dispensary`, with the existing stock totals, batch eligibility filter and cursor, and confirmed-use trace in both directions. The existing `/inventory` workspace remains restricted to dispensary. See the [report instructions](../../frontend/src/features/inventory/README.md#task-qa-02-read-only-inventory-report). D/F review and acceptance remain open.
-- D: trace results are capped at the newest 100 rows with no cursor. These checks prove exact record filtering at the tested size, not exhaustive large-history export. Confirm the accepted completeness/pagination contract before closing AT11.
+- D: `TASK-INV-06` (`member-d/task-inv-06-traceability-stock-reports`) adds bounded keyset cursor pagination (`?limit=1..100&cursor=` → `nextCursor`) to batch and patient traceability endpoints (`TraceBatchPage`, `TracePatientPage`) and `InventoryTrace`, plus `GET /api/v1/reports/inventory/stock?itemId=`. A/E/F review and formal AT11 acceptance remain open.
 - E/F: the current outstanding report is global for its permitted roles and has no server-side patient/date filter or export contract. Do not present client-side filtering or an added URL parameter as a narrower backend permission boundary. A bounded/paginated report remains a shared contract/performance review item.
 - A/F/D/E: review the recorded fields, clinician assignment behavior and report-reader identity exposure. This implementation-level verification is not clinic approval or DEC05 real-data authorization.
 
