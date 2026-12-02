@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"ayurflow/backend/internal/inventory"
 
@@ -21,6 +22,20 @@ type PreparationService interface {
 	ConfirmConsumption(context.Context, string, string, inventory.ConfirmConsumptionRequest) (inventory.Preparation, bool, error)
 	TraceBatch(context.Context, string, string) ([]inventory.TraceRow, error)
 	TracePatient(context.Context, string, string) ([]inventory.TraceRow, error)
+	TraceBatchPage(context.Context, string, string, int, string) (inventory.TracePage, error)
+	TracePatientPage(context.Context, string, string, int, string) (inventory.TracePage, error)
+	StockAvailabilityReport(context.Context, string, string) (inventory.StockAvailabilityReport, error)
+}
+
+func parseTraceLimit(raw string) (int, bool) {
+	if raw == "" {
+		return 0, true
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 1 || v > 100 {
+		return 0, false
+	}
+	return v, true
 }
 
 func registerPreparations(group *gin.RouterGroup, service PreparationService) {
@@ -115,20 +130,38 @@ func registerPreparations(group *gin.RouterGroup, service PreparationService) {
 		}
 		c.JSON(http.StatusOK, item)
 	})
-	group.GET("/reports/inventory/traceability/batches/:id", func(c *gin.Context) {
-		items, err := service.TraceBatch(c.Request.Context(), ActorID(c), c.Param("id"))
+	group.GET("/reports/inventory/stock", func(c *gin.Context) {
+		report, err := service.StockAvailabilityReport(c.Request.Context(), ActorID(c), c.Query("itemId"))
 		if err != nil {
 			inventoryError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"items": items})
+		c.JSON(http.StatusOK, report)
+	})
+	group.GET("/reports/inventory/traceability/batches/:id", func(c *gin.Context) {
+		limit, ok := parseTraceLimit(c.Query("limit"))
+		if !ok {
+			c.JSON(http.StatusUnprocessableEntity, failure("validation_failed", "Limit must be an integer between 1 and 100."))
+			return
+		}
+		page, err := service.TraceBatchPage(c.Request.Context(), ActorID(c), c.Param("id"), limit, c.Query("cursor"))
+		if err != nil {
+			inventoryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, page)
 	})
 	group.GET("/reports/inventory/traceability/patients/:id", func(c *gin.Context) {
-		items, err := service.TracePatient(c.Request.Context(), ActorID(c), c.Param("id"))
+		limit, ok := parseTraceLimit(c.Query("limit"))
+		if !ok {
+			c.JSON(http.StatusUnprocessableEntity, failure("validation_failed", "Limit must be an integer between 1 and 100."))
+			return
+		}
+		page, err := service.TracePatientPage(c.Request.Context(), ActorID(c), c.Param("id"), limit, c.Query("cursor"))
 		if err != nil {
 			inventoryError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"items": items})
+		c.JSON(http.StatusOK, page)
 	})
 }

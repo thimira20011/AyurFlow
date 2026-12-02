@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -244,12 +245,64 @@ func (s *Service) ConfirmConsumption(ctx context.Context, actor, preparationID s
 	return result, replay, err
 }
 
-func (s *Service) trace(ctx context.Context, actor, id string, batch bool) ([]TraceRow, error) {
+type TracePage struct {
+	Items      []TraceRow `json:"items"`
+	NextCursor *string    `json:"nextCursor"`
+}
+
+func encodeTraceCursor(confirmedAt time.Time, preparationID, batchID string) string {
+	raw := confirmedAt.UTC().Format(time.RFC3339Nano) + "|" + preparationID + "|" + batchID
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeTraceCursor(cursor string) (time.Time, string, string, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(cursor))
+	if err != nil {
+		return time.Time{}, "", "", ErrValidation
+	}
+	parts := strings.Split(string(decoded), "|")
+	if len(parts) != 3 {
+		return time.Time{}, "", "", ErrValidation
+	}
+	ts, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return time.Time{}, "", "", ErrValidation
+	}
+	prepID, err := canonicalUUID(parts[1], "cursorPreparationId")
+	if err != nil {
+		return time.Time{}, "", "", ErrValidation
+	}
+	batchID, err := canonicalUUID(parts[2], "cursorBatchId")
+	if err != nil {
+		return time.Time{}, "", "", ErrValidation
+	}
+	return ts.UTC(), prepID, batchID, nil
+}
+
+func (s *Service) tracePage(ctx context.Context, actor, id string, batch bool, limit int, cursor string) (TracePage, error) {
 	id, err := canonicalUUID(id, "recordId")
 	if err != nil {
-		return nil, err
+		return TracePage{}, err
 	}
-	var result []TraceRow
+	if limit == 0 {
+		limit = 100
+	}
+	if limit < 1 || limit > 100 {
+		return TracePage{}, ErrValidation
+	}
+	var cursorAt *time.Time
+	var cursorPrep, cursorBatch *string
+	if strings.TrimSpace(cursor) != "" {
+		ts, prepID, batchID, err := decodeTraceCursor(cursor)
+		if err != nil {
+			return TracePage{}, err
+		}
+		cursorAt = &ts
+		cursorPrep = &prepID
+		cursorBatch = &batchID
+	}
+
+	items := []TraceRow{}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if batch {
 			if _, err := s.requireRole(ctx, tx, actor, "dispensary", "report_reader"); err != nil {
@@ -281,8 +334,9 @@ func (s *Service) trace(ctx context.Context, actor, id string, batch bool) ([]Tr
 		} else {
 			query += `p.patient_id=$1`
 		}
-		query += ` ORDER BY c.confirmed_at DESC,p.id LIMIT 100`
-		rows, err := tx.Query(ctx, query, id)
+		query += ` AND ($2::timestamptz IS NULL OR (c.confirmed_at, p.id, c.batch_id) < ($2::timestamptz, $3::uuid, $4::uuid))
+			ORDER BY c.confirmed_at DESC, p.id DESC, c.batch_id DESC LIMIT $5`
+		rows, err := tx.Query(ctx, query, id, cursorAt, cursorPrep, cursorBatch, limit+1)
 		if err != nil {
 			return err
 		}
@@ -293,16 +347,43 @@ func (s *Service) trace(ctx context.Context, actor, id string, batch bool) ([]Tr
 				&item.BatchID, &item.BatchReference, &item.QuantityGrams, &item.ConfirmedBy, &item.ConfirmedAt); err != nil {
 				return err
 			}
-			result = append(result, item)
+			items = append(items, item)
 		}
 		return rows.Err()
 	})
-	return result, err
+	if err != nil {
+		return TracePage{}, err
+	}
+	var nextCursor *string
+	if len(items) > limit {
+		last := items[limit-1]
+		encoded := encodeTraceCursor(last.ConfirmedAt, last.PreparationID, last.BatchID)
+		nextCursor = &encoded
+		items = items[:limit]
+	}
+	return TracePage{Items: items, NextCursor: nextCursor}, nil
+}
+
+func (s *Service) TraceBatchPage(ctx context.Context, actor, id string, limit int, cursor string) (TracePage, error) {
+	return s.tracePage(ctx, actor, id, true, limit, cursor)
+}
+
+func (s *Service) TracePatientPage(ctx context.Context, actor, id string, limit int, cursor string) (TracePage, error) {
+	return s.tracePage(ctx, actor, id, false, limit, cursor)
 }
 
 func (s *Service) TraceBatch(ctx context.Context, actor, id string) ([]TraceRow, error) {
-	return s.trace(ctx, actor, id, true)
+	page, err := s.TraceBatchPage(ctx, actor, id, 100, "")
+	if err != nil {
+		return nil, err
+	}
+	return page.Items, nil
 }
+
 func (s *Service) TracePatient(ctx context.Context, actor, id string) ([]TraceRow, error) {
-	return s.trace(ctx, actor, id, false)
+	page, err := s.TracePatientPage(ctx, actor, id, 100, "")
+	if err != nil {
+		return nil, err
+	}
+	return page.Items, nil
 }

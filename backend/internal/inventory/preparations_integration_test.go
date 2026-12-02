@@ -1225,3 +1225,231 @@ func TestTaskINV05UniqueConfirmationAndSafeRetries(t *testing.T) {
 		t.Fatalf("D-CON-04 audit count = %d err=%v, want 1", distinctAudits, err)
 	}
 }
+
+func TestTaskINV06TraceabilityAndStockReport(t *testing.T) {
+	pool := testutil.Postgres(t)
+	svc := inventory.NewService(pool).WithClock(func() time.Time {
+		return time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC)
+	})
+
+	dispensary := seedStaff(t, pool, "synthetic-inv06-dispensary", "dispensary")
+	reader := seedStaff(t, pool, "synthetic-inv06-reader", "report_reader")
+	reception := seedStaff(t, pool, "synthetic-inv06-reception", "receptionist")
+	therapistA := seedStaff(t, pool, "synthetic-inv06-therapist-a", "therapist")
+	therapistB := seedStaff(t, pool, "synthetic-inv06-therapist-b", "therapist")
+	clinician := seedStaff(t, pool, "synthetic-inv06-clinician", "clinician")
+	billing := seedStaff(t, pool, "synthetic-inv06-billing", "billing")
+	admin := seedStaff(t, pool, "synthetic-inv06-admin", "administrator")
+
+	patientA, sessionA := syntheticSession(t, pool, reception, therapistA)
+	if _, err := pool.Exec(t.Context(), `UPDATE clinic_rooms SET code='INV06-ROOM-A' WHERE code='SYN-PREP-ROOM'`); err != nil {
+		t.Fatal(err)
+	}
+	patientB, sessionB := syntheticSession(t, pool, reception, therapistB)
+	if _, err := pool.Exec(t.Context(), `UPDATE clinic_rooms SET code='INV06-ROOM-B' WHERE code='SYN-PREP-ROOM'`); err != nil {
+		t.Fatal(err)
+	}
+
+	itemAshwa, err := svc.CreateItem(t.Context(), dispensary, inventory.CreateItemRequest{
+		Code: "INV06-ASHWA", DisplayName: "Synthetic Ashwagandha Report",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemGudu, err := svc.CreateItem(t.Context(), dispensary, inventory.CreateItemRequest{
+		Code: "INV06-GUDU", DisplayName: "Synthetic Guduchi Report",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	futureExp := "2027-06-30"
+	expiredExp := "2026-10-30"
+	batchAshwaA, err := svc.ReceiveBatch(t.Context(), dispensary, inventory.ReceiveBatchRequest{
+		ItemID: itemAshwa.ID, BatchReference: "INV06-ASHWA-A", ReceivedGrams: "1000.000", ExpiresAt: &futureExp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchAshwaB, err := svc.ReceiveBatch(t.Context(), dispensary, inventory.ReceiveBatchRequest{
+		ItemID: itemAshwa.ID, BatchReference: "INV06-ASHWA-B", ReceivedGrams: "500.000", ExpiresAt: &futureExp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchAshwaBlocked, err := svc.ReceiveBatch(t.Context(), dispensary, inventory.ReceiveBatchRequest{
+		ItemID: itemAshwa.ID, BatchReference: "INV06-ASHWA-BLK", ReceivedGrams: "300.000", ExpiresAt: &futureExp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BlockBatch(t.Context(), dispensary, batchAshwaBlocked.ID, inventory.BlockBatchRequest{Reason: "Synthetic seal damage"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReceiveBatch(t.Context(), dispensary, inventory.ReceiveBatchRequest{
+		ItemID: itemAshwa.ID, BatchReference: "INV06-ASHWA-EXP", ReceivedGrams: "250.000", ExpiresAt: &expiredExp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReceiveBatch(t.Context(), dispensary, inventory.ReceiveBatchRequest{
+		ItemID: itemAshwa.ID, BatchReference: "INV06-ASHWA-UNK", ReceivedGrams: "200.000", ExpiresAt: nil,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	batchGuduA, err := svc.ReceiveBatch(t.Context(), dispensary, inventory.ReceiveBatchRequest{
+		ItemID: itemGudu.ID, BatchReference: "INV06-GUDU-A", ReceivedGrams: "400.000", ExpiresAt: &futureExp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recipe, err := svc.CreateRecipe(t.Context(), dispensary, inventory.RecipeRequest{
+		Code: "INV06-REC", DisplayName: "Synthetic Traceability Mix", BaseYieldGrams: "100.000",
+		Ingredients: []inventory.RecipeIngredientInput{
+			{ItemID: itemAshwa.ID, QuantityGrams: "20.000"},
+			{ItemID: itemGudu.ID, QuantityGrams: "15.000"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Patient A confirmed split preparation (30g AshwaA + 20g AshwaB + 37.5g GuduA) + one unconsumed prepared snapshot.
+	prepA, err := svc.SavePreparation(t.Context(), dispensary, inventory.SavePreparationRequest{
+		PatientID: patientA, SessionID: sessionA, RecipeID: recipe.ID, TargetYieldGrams: "250.000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SavePreparation(t.Context(), dispensary, inventory.SavePreparationRequest{
+		PatientID: patientA, SessionID: sessionA, RecipeID: recipe.ID, TargetYieldGrams: "100.000",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.ConfirmConsumption(t.Context(), dispensary, prepA.ID, inventory.ConfirmConsumptionRequest{
+		OperationID: "7c4a1b9e-2006-4c9a-8a11-111111111111",
+		Allocations: []inventory.Allocation{
+			{BatchID: batchAshwaA.ID, QuantityGrams: "30.000"},
+			{BatchID: batchAshwaB.ID, QuantityGrams: "20.000"},
+			{BatchID: batchGuduA.ID, QuantityGrams: "37.500"},
+		},
+	}); err != nil {
+		t.Fatalf("confirm prepA: %v", err)
+	}
+
+	// Patient B confirmed preparation using batchAshwaA (50g) + batchGuduA (37.5g).
+	prepB, err := svc.SavePreparation(t.Context(), dispensary, inventory.SavePreparationRequest{
+		PatientID: patientB, SessionID: sessionB, RecipeID: recipe.ID, TargetYieldGrams: "250.000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.ConfirmConsumption(t.Context(), dispensary, prepB.ID, inventory.ConfirmConsumptionRequest{
+		OperationID: "7c4a1b9e-2006-4c9a-8a11-222222222222",
+		Allocations: []inventory.Allocation{
+			{BatchID: batchAshwaA.ID, QuantityGrams: "50.000"},
+			{BatchID: batchGuduA.ID, QuantityGrams: "37.500"},
+		},
+	}); err != nil {
+		t.Fatalf("confirm prepB: %v", err)
+	}
+
+	// D-TRC-01: Forward batch-to-patient cursor pagination (limit=1) traverses both recipients cleanly.
+	seenForward := map[string]string{}
+	cursor := ""
+	pages := 0
+	for {
+		page, err := svc.TraceBatchPage(t.Context(), reader, batchAshwaA.ID, 1, cursor)
+		if err != nil {
+			t.Fatalf("TraceBatchPage page %d: %v", pages, err)
+		}
+		pages++
+		if len(page.Items) != 1 {
+			t.Fatalf("TraceBatchPage page %d len=%d, want 1", pages, len(page.Items))
+		}
+		row := page.Items[0]
+		if _, dup := seenForward[row.PreparationID]; dup {
+			t.Fatalf("duplicate row in forward pagination: %+v", row)
+		}
+		seenForward[row.PreparationID] = row.QuantityGrams
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = *page.NextCursor
+		if pages > 5 {
+			t.Fatalf("pagination did not terminate")
+		}
+	}
+	if pages != 2 || seenForward[prepA.ID] != "30.000" || seenForward[prepB.ID] != "50.000" {
+		t.Fatalf("D-TRC-01 forward trace mismatch: pages=%d rows=%+v", pages, seenForward)
+	}
+
+	// Malformed trace cursor rejected with ErrValidation.
+	if _, err := svc.TraceBatchPage(t.Context(), reader, batchAshwaA.ID, 10, "not-valid-cursor"); !errors.Is(err, inventory.ErrValidation) {
+		t.Fatalf("bad cursor err = %v, want ErrValidation", err)
+	}
+
+	// D-TRC-02: Reverse patient-to-batch cursor pagination returns 3 confirmed batches for patientA and excludes unconsumed snapshot.
+	seenReverse := map[string]string{}
+	cursor = ""
+	pages = 0
+	for {
+		page, err := svc.TracePatientPage(t.Context(), reader, patientA, 2, cursor)
+		if err != nil {
+			t.Fatalf("TracePatientPage page %d: %v", pages, err)
+		}
+		pages++
+		for _, row := range page.Items {
+			if row.PreparationID != prepA.ID {
+				t.Fatalf("unconsumed or wrong preparation leaked into patientA trace: %+v", row)
+			}
+			key := row.PreparationID + ":" + row.BatchID
+			if _, dup := seenReverse[key]; dup {
+				t.Fatalf("duplicate row in reverse pagination: %+v", row)
+			}
+			seenReverse[key] = row.QuantityGrams
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	if pages != 2 || len(seenReverse) != 3 {
+		t.Fatalf("D-TRC-02 reverse trace mismatch: pages=%d rows=%+v", pages, seenReverse)
+	}
+
+	// D-TRC-03: StockAvailabilityReport separates consumable, blocked, expired, and unknownExpiry grams per item and overall.
+	fullReport, err := svc.StockAvailabilityReport(t.Context(), reader, "")
+	if err != nil {
+		t.Fatalf("StockAvailabilityReport unfiltered: %v", err)
+	}
+	// Ashwa remaining eligible: (1000 - 30 - 50) + (500 - 20) = 920 + 480 = 1400.000
+	// Gudu remaining eligible: 400 - 37.5 - 37.5 = 325.000 -> total consumable = 1725.000
+	if fullReport.ClinicDate != "2026-10-31" || fullReport.FilterItemID != nil {
+		t.Fatalf("unexpected report metadata: %+v", fullReport)
+	}
+	if fullReport.Totals.ConsumableGrams != "1725.000" || fullReport.Totals.BlockedGrams != "300.000" ||
+		fullReport.Totals.ExpiredGrams != "250.000" || fullReport.Totals.UnknownExpiryGrams != "200.000" {
+		t.Fatalf("unexpected full stock report totals: %+v", fullReport.Totals)
+	}
+
+	filteredReport, err := svc.StockAvailabilityReport(t.Context(), dispensary, itemAshwa.ID)
+	if err != nil {
+		t.Fatalf("StockAvailabilityReport filtered: %v", err)
+	}
+	if filteredReport.FilterItemID == nil || *filteredReport.FilterItemID != itemAshwa.ID || len(filteredReport.Items) != 1 {
+		t.Fatalf("unexpected filtered report metadata/items: %+v", filteredReport)
+	}
+	ashwaItem := filteredReport.Items[0]
+	if ashwaItem.ConsumableGrams != "1400.000" || ashwaItem.BlockedGrams != "300.000" ||
+		ashwaItem.ExpiredGrams != "250.000" || ashwaItem.UnknownExpiryGrams != "200.000" || ashwaItem.BatchCount != 5 {
+		t.Fatalf("unexpected Ashwagandha item report: %+v", ashwaItem)
+	}
+
+	// Unauthorized roles denied stock availability report (IAM-03/04).
+	for _, actor := range []string{reception, billing, therapistA, clinician, admin} {
+		if _, err := svc.StockAvailabilityReport(t.Context(), actor, ""); !errors.Is(err, inventory.ErrForbidden) {
+			t.Fatalf("actor %s StockAvailabilityReport err = %v, want ErrForbidden", actor, err)
+		}
+	}
+}
