@@ -118,10 +118,10 @@ The [TASK-CON-03 branch workflow](https://github.com/thimira20011/AyurFlow/actio
 | AT05 | Hold/resume/cancel, retained history and hold/start race | B/C | Pending |
 | AT06 | Availability, adjacent/overlapping booking races, atomic rescheduling | C | Pending |
 | AT07 | Assigned therapist delivery and cancellation boundaries | C | Pending |
-| AT08 | Batch receipt/block and expiry/eligibility | D | Pending |
-| AT09 | Recipe scaling, immutable snapshot, no preparation deduction | D | Pending |
-| AT10 | Consumption retries, races, insufficiency and complete rollback | D | Pending |
-| AT11 | Bidirectional actual traceability and report permissions | D/F | Pending |
+| AT08 | Batch receipt/block and expiry/eligibility | D | [Automated PostgreSQL/UI verified](evidence/member-d-at08-at11-2026-12-05.md); E/DEC03 review pending |
+| AT09 | Recipe scaling, immutable snapshot, no preparation deduction | D | [Automated PostgreSQL/UI verified](evidence/member-d-at08-at11-2026-12-05.md); E/DEC03 review pending |
+| AT10 | Consumption retries, races, insufficiency and complete rollback | D | [Automated PostgreSQL/UI verified](evidence/member-d-at08-at11-2026-12-05.md); E/DEC03 review pending |
+| AT11 | Bidirectional actual traceability and report permissions | D/F | [Automated PostgreSQL/UI verified](evidence/member-d-at08-at11-2026-12-05.md); E/F/DEC03/05 review pending |
 | AT12 | Locked invoice, deposit, balance, receipt retries/races and retention | E | Pending |
 | AT13 | Reference/report access, critical audit and failed-audit rollback | A/all | Pending |
 | AT14 | 10 minutes, 5 users, 500 patients, 1000 sessions, 200 batches; p95 <2s on three queries | F | [Isolated baseline passed](evidence/member-a-at14-2026-11-26.md); pilot run and review pending |
@@ -183,3 +183,7 @@ TASK-SCH-05; SRS SCH-01–06 and partial AT06/AT15 support. C owner, B reviewer;
 The [technical acceptance matrix](evidence/member-c-acceptance-matrix-2026-11-30.md) records exact setup/version, expected/actual outcomes and inspected CI links at bcb40ca5beb7db3df69fd7aca0f050506a2c1838 (PR #109): all 16 check-runs passed, with 23 unit, 67 mocked-browser and 26 real full-stack cases. The extended real selector/reschedule/delivery journey and lookup policy boundaries passed. The matrix separates those results from PR #110's Start privacy correction, pending independent reviews, named staff rehearsal and clinic decisions.
 
 C's [QA examples](qa/member-c-examples.md), [B-module source review](audits/member-c-clinical-review-2026-11-30.md), [contribution inventory](member-c-contributions.md) and existing [guide/demo](guides/member-c-scheduling.md) form the prepared handover packet. Formal AT06/07/13/15 acceptance is not asserted by documentation or automated results alone.
+
+## Member D AT08–AT11 inventory and preparation verification — 5 December 2026
+
+Owner D (`K. I. R. Perera`, `22FIS0506`), reviewer E pending (`TASK-INV-01`–`08`, `TASK-OPS-03` dispensary slice; `SRS INV-01`–`04`, `PRE-01`–`06`, `REP-01`, `ADM-01`, `AUD-01`–`02`, `NFR-02`). Based on `origin/dev` at `a0c574c` (after merged PRs `#77`, `#97`, `#98`, `#101`, `#103`, `#113`, `#114`), local Go `1.27.4` / PostgreSQL `18.6` verification passed all 17 inventory unit and PostgreSQL integration test suites (`5.966s`, 0 skipped), all 5 inventory HTTP route suites (`2.731s`), migration isolation checks (`./db`, `2.651s`), and frontend lint, unit tests (`23/23`), typecheck, and production build. Added zero-mock full-stack Playwright spec [`frontend/tests/fullstack/member-d-inventory.spec.ts`](../frontend/tests/fullstack/member-d-inventory.spec.ts) for CI `auth-browser` execution and dispensary staff guide [`docs/guides/member-d-inventory.md`](guides/member-d-inventory.md). Full setup, expected/actual results, and open gates (Member E peer review, `DEC03` clinic dispensary approval, `DEC05`/`DEC07`, and named manual walkthrough) are recorded in [Member D's AT08–AT11 verification matrix](evidence/member-d-at08-at11-2026-12-05.md). Formal `AT08`–`AT11` acceptance is not claimed from automated verification alone.
