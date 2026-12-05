@@ -21,7 +21,10 @@ async function mutate(
     headers: { Origin: origin, "X-CSRF-Token": csrfToken },
     data,
   });
-  expect(response.status(), `${method.toUpperCase()} ${route}`).toBe(expectedStatus);
+  if (response.status() !== expectedStatus) {
+    const body = await response.text();
+    expect(response.status(), `${method.toUpperCase()} ${route} body=${body}`).toBe(expectedStatus);
+  }
   return response;
 }
 
@@ -57,7 +60,7 @@ test("AT08–AT11: full-stack inventory batches, immutable snapshots, split retr
       const patientRes = await mutate(reception, "post", "/patients", 201, {
         displayName: `Synthetic Inventory AT08 ${tag}`,
         birthDate: "1991-06-15",
-        gender: "female",
+        gender: "FEMALE",
         phone: `+947${phoneDigits}`,
       });
       const patient = await patientRes.json();
