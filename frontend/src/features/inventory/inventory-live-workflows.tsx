@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Notice } from "@/components/staff-feedback";
+import { Notice, StatusBadge } from "@/components/staff-feedback";
 import { TableRegion } from "@/components/staff-table";
 import { APIRequestError } from "@/lib/api-client";
 import {
@@ -9,7 +9,7 @@ import {
   updateRecipe, type BotanicalItem, type Preparation, type Recipe, type RecipeInput, type StockBatch,
 } from "./api";
 import InventoryTrace from "./inventory-trace";
-import { reconcileAllocations, scaleIngredientGrams } from "./scaling";
+import { parseGramsToMilligrams, reconcileAllocations, scaleIngredientGrams } from "./scaling";
 import styles from "./inventory-workspace.module.css";
 
 const emptyRecipe: RecipeInput = { code: "", displayName: "", baseYieldGrams: "", ingredients: [{ itemId: "", quantityGrams: "" }] };
@@ -68,6 +68,25 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
 
   function submitRecipe(event: FormEvent) {
     event.preventDefault();
+    if (parseGramsToMilligrams(recipeForm.baseYieldGrams) === null) {
+      setIsError(true);
+      setNotice("Enter a positive base yield in grams with at most 3 decimal places (0.001 g).");
+      return;
+    }
+    const seenItems = new Set<string>();
+    for (const ingredient of recipeForm.ingredients) {
+      if (parseGramsToMilligrams(ingredient.quantityGrams) === null) {
+        setIsError(true);
+        setNotice("Enter positive ingredient quantities in grams with at most 3 decimal places (0.001 g).");
+        return;
+      }
+      if (seenItems.has(ingredient.itemId)) {
+        setIsError(true);
+        setNotice("Each botanical item can appear only once in a flat recipe.");
+        return;
+      }
+      seenItems.add(ingredient.itemId);
+    }
     void run(async () => {
       const recipe = editingRecipe ? await updateRecipe(editingRecipe, recipeForm) : await createRecipe(recipeForm);
       const result = await listRecipes();
@@ -84,6 +103,11 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
 
   function submitPreparation(event: FormEvent) {
     event.preventDefault();
+    if (parseGramsToMilligrams(yieldGrams) === null) {
+      setIsError(true);
+      setNotice("Enter a positive target yield in grams with at most 3 decimal places (0.001 g).");
+      return;
+    }
     void run(async () => {
       const created = await savePreparation({ patientId: patientID.trim(), sessionId: sessionID.trim(), recipeId: recipeID, targetYieldGrams: yieldGrams.trim() });
       setSelectedPreparation(created); setPreparations(previous => [created, ...previous]);
@@ -100,6 +124,20 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
   function submitConsumption(event: FormEvent) {
     event.preventDefault();
     if (!selectedPreparation || selectedPreparation.status !== "prepared") return;
+    const seenBatches = new Set<string>();
+    for (const allocation of allocations) {
+      if (parseGramsToMilligrams(allocation.quantityGrams) === null) {
+        setIsError(true);
+        setNotice("Enter positive batch quantities in grams with at most 3 decimal places (0.001 g).");
+        return;
+      }
+      if (seenBatches.has(allocation.batchId)) {
+        setIsError(true);
+        setNotice("Select each eligible batch only once per confirmation.");
+        return;
+      }
+      seenBatches.add(allocation.batchId);
+    }
     void run(async () => {
       const confirmed = await confirmConsumption(selectedPreparation.id, { operationId: operationID, allocations });
       setSelectedPreparation(confirmed);
@@ -159,8 +197,10 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
         </form>
         {selectedPreparation && <div className={styles.fieldGroup} aria-label="Saved preparation snapshot summary">
           <p className={styles.hint}>
-            Saved snapshot <strong>{selectedPreparation.id}</strong> ·{" "}
-            <strong>{selectedPreparation.status === "prepared" ? "Prepared · No Stock Deducted" : "Consumed · Stock Deducted"}</strong>{" "}
+            Saved snapshot <strong>{selectedPreparation.id}</strong>{" "}
+            <StatusBadge tone={selectedPreparation.status === "consumed" ? "positive" : "neutral"}>
+              {selectedPreparation.status === "prepared" ? "Prepared · No Stock Deducted" : "Consumed · Stock Deducted"}
+            </StatusBadge>{" "}
             · Recipe v{selectedPreparation.recipeVersion} · Target {selectedPreparation.targetYieldGrams} g ·{" "}
             {new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Colombo", dateStyle: "medium", timeStyle: "short" }).format(new Date(selectedPreparation.preparedAt))}
           </p>
@@ -183,7 +223,12 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
       <section className={styles.panel} aria-labelledby="patient-preparations-title"><h2 id="patient-preparations-title" className={styles.panelTitle}>Patient preparations</h2>
         <form onSubmit={loadPatient}><div className={styles.fieldGroup}><label className={styles.label} htmlFor="find-preparation-patient">Patient ID</label><input id="find-preparation-patient" className={styles.input} value={patientID} onChange={event => setPatientID(event.target.value)} required /></div><button className={styles.secondaryBtn} disabled={busy}>Load preparations</button></form>
         <label className={styles.label} htmlFor="live-preparation-select">Preparation</label><select id="live-preparation-select" className={styles.select} value={selectedPreparation?.id ?? ""} onChange={event => choosePreparation(event.target.value)}><option value="">Choose saved preparation</option>{preparations.map(item => <option key={item.id} value={item.id}>{item.id} · {item.status}</option>)}</select>
-        {selectedPreparation && <><p className={styles.hint}>Status: <strong>{selectedPreparation.status}</strong> · Recipe version {selectedPreparation.recipeVersion} · Target {selectedPreparation.targetYieldGrams} g</p>
+        {selectedPreparation && <><p className={styles.hint}>
+          <StatusBadge tone={selectedPreparation.status === "consumed" ? "positive" : "neutral"}>
+            {selectedPreparation.status === "prepared" ? "Prepared · No Stock Deducted" : "Consumed · Stock Deducted"}
+          </StatusBadge>{" "}
+          · Recipe version {selectedPreparation.recipeVersion} · Target {selectedPreparation.targetYieldGrams} g
+        </p>
           <TableRegion label="Preparation snapshot"><table className={styles.table}><thead><tr><th scope="col">Snapshot ingredient</th><th scope="col">Required</th></tr></thead><tbody>{selectedPreparation.snapshot.map(item => <tr key={item.itemId}><td>{item.itemDisplayName}</td><td>{item.requiredGrams} g</td></tr>)}</tbody></table></TableRegion>
           {selectedPreparation.status === "consumed" && <>
             <Notice>Confirmed consumption is immutable. {selectedPreparation.consumptions.length} batch allocation(s) recorded{selectedPreparation.operationId ? ` · Operation ID ${selectedPreparation.operationId}` : ""}.</Notice>

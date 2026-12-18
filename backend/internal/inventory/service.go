@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"ayurflow/backend/internal/audit"
@@ -362,6 +363,157 @@ func (s *Service) ListBatches(ctx context.Context, actorID string, filter ListBa
 		Summary:    summary,
 		ClinicDate: colomboDate,
 		NextCursor: nextCursor,
+	}, nil
+}
+
+// StockAvailabilityReport returns committed stock availability totals separated by eligibility
+// category (consumable, blocked, expired, unknown expiry) per botanical item and overall (SRS REP-01).
+// Permitted roles: dispensary, report_reader.
+func (s *Service) StockAvailabilityReport(ctx context.Context, actorID, itemID string) (StockAvailabilityReport, error) {
+	var filterItemID *string
+	if trimmed := strings.TrimSpace(itemID); trimmed != "" {
+		canonical, err := canonicalUUID(trimmed, "itemId")
+		if err != nil {
+			return StockAvailabilityReport{}, err
+		}
+		filterItemID = &canonical
+	}
+
+	now := s.now().UTC()
+	colomboDate := ColomboDateString(now)
+	items := []StockReportItem{}
+	batches := []StockBatch{}
+	var totalConsumable, totalBlocked, totalExpired, totalUnknown int64
+
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := s.requireRole(ctx, tx, actorID, "dispensary", "report_reader"); err != nil {
+			return err
+		}
+
+		type itemBucket struct {
+			item       StockReportItem
+			consumable int64
+			blocked    int64
+			expired    int64
+			unknown    int64
+		}
+		byItem := map[string]*itemBucket{}
+		order := []string{}
+
+		itemRows, err := tx.Query(ctx, `
+			SELECT id::text, code, display_name, active
+			FROM botanical_items
+			WHERE ($1::uuid IS NULL OR id = $1::uuid)
+			ORDER BY display_name ASC, id ASC`, filterItemID)
+		if err != nil {
+			return err
+		}
+		for itemRows.Next() {
+			var b itemBucket
+			if err := itemRows.Scan(&b.item.ItemID, &b.item.ItemCode, &b.item.ItemDisplayName, &b.item.Active); err != nil {
+				itemRows.Close()
+				return err
+			}
+			byItem[b.item.ItemID] = &b
+			order = append(order, b.item.ItemID)
+		}
+		err = itemRows.Err()
+		itemRows.Close()
+		if err != nil {
+			return err
+		}
+
+		batchRows, err := tx.Query(ctx, `
+			SELECT sb.id::text, sb.item_id::text, bi.code, bi.display_name, sb.batch_reference,
+			       sb.received_grams::text, sb.remaining_grams::text,
+			       to_char(sb.expires_at, 'YYYY-MM-DD'),
+			       sb.blocked, sb.block_reason, sb.blocked_by::text, sb.blocked_at,
+			       sb.received_by::text, sb.received_at
+			FROM stock_batches sb
+			JOIN botanical_items bi ON bi.id = sb.item_id
+			WHERE ($1::uuid IS NULL OR sb.item_id = $1::uuid)
+			ORDER BY bi.display_name ASC, sb.received_at DESC, sb.id DESC
+			LIMIT 500`, filterItemID)
+		if err != nil {
+			return err
+		}
+		defer batchRows.Close()
+
+		for batchRows.Next() {
+			var b StockBatch
+			if err := batchRows.Scan(
+				&b.ID, &b.ItemID, &b.ItemCode, &b.ItemDisplayName, &b.BatchReference,
+				&b.ReceivedGrams, &b.RemainingGrams, &b.ExpiresAt,
+				&b.Blocked, &b.BlockReason, &b.BlockedBy, &b.BlockedAt,
+				&b.ReceivedBy, &b.ReceivedAt,
+			); err != nil {
+				return err
+			}
+			remMg, err := ParseGramsToMilligrams(b.RemainingGrams, true)
+			if err != nil {
+				return err
+			}
+			b.Eligibility = EvaluateEligibility(b.Blocked, remMg, b.ExpiresAt, colomboDate)
+			batches = append(batches, b)
+
+			bucket, ok := byItem[b.ItemID]
+			if !ok {
+				bucket = &itemBucket{
+					item: StockReportItem{
+						ItemID:          b.ItemID,
+						ItemCode:        b.ItemCode,
+						ItemDisplayName: b.ItemDisplayName,
+					},
+				}
+				byItem[b.ItemID] = bucket
+				order = append(order, b.ItemID)
+			}
+			bucket.item.BatchCount++
+			switch b.Eligibility {
+			case EligibilityEligible:
+				bucket.consumable += remMg
+				totalConsumable += remMg
+			case EligibilityBlocked:
+				bucket.blocked += remMg
+				totalBlocked += remMg
+			case EligibilityExpired:
+				bucket.expired += remMg
+				totalExpired += remMg
+			case EligibilityUnknownExpiry:
+				bucket.unknown += remMg
+				totalUnknown += remMg
+			}
+		}
+		if err := batchRows.Err(); err != nil {
+			return err
+		}
+
+		for _, id := range order {
+			bucket := byItem[id]
+			bucket.item.ConsumableGrams = FormatMilligramsToGrams(bucket.consumable)
+			bucket.item.BlockedGrams = FormatMilligramsToGrams(bucket.blocked)
+			bucket.item.ExpiredGrams = FormatMilligramsToGrams(bucket.expired)
+			bucket.item.UnknownExpiryGrams = FormatMilligramsToGrams(bucket.unknown)
+			items = append(items, bucket.item)
+		}
+		return nil
+	})
+	if err != nil {
+		return StockAvailabilityReport{}, err
+	}
+
+	return StockAvailabilityReport{
+		GeneratedAt:  now,
+		ClinicDate:   colomboDate,
+		FilterItemID: filterItemID,
+		Totals: StockReportTotals{
+			ConsumableGrams:    FormatMilligramsToGrams(totalConsumable),
+			BlockedGrams:       FormatMilligramsToGrams(totalBlocked),
+			ExpiredGrams:       FormatMilligramsToGrams(totalExpired),
+			UnknownExpiryGrams: FormatMilligramsToGrams(totalUnknown),
+		},
+		Items:   items,
+		Batches: batches,
 	}, nil
 }
 

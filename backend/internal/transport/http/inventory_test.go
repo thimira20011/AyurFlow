@@ -262,6 +262,9 @@ type mockPreparationService struct {
 	listPreparationsFilteredFunc func(ctx context.Context, actor string, filter inventory.ListPreparationsFilter) ([]inventory.Preparation, error)
 	getPreparationFunc           func(ctx context.Context, actor, id string) (inventory.Preparation, error)
 	confirmConsumptionFunc       func(ctx context.Context, actor, id string, req inventory.ConfirmConsumptionRequest) (inventory.Preparation, bool, error)
+	traceBatchPageFunc           func(ctx context.Context, actor, id string, limit int, cursor string) (inventory.TracePage, error)
+	tracePatientPageFunc         func(ctx context.Context, actor, id string, limit int, cursor string) (inventory.TracePage, error)
+	stockAvailabilityReportFunc  func(ctx context.Context, actor, itemID string) (inventory.StockAvailabilityReport, error)
 }
 
 func (m *mockPreparationService) CreateRecipe(ctx context.Context, actor string, req inventory.RecipeRequest) (inventory.Recipe, error) {
@@ -330,6 +333,27 @@ func (m *mockPreparationService) TraceBatch(context.Context, string, string) ([]
 
 func (m *mockPreparationService) TracePatient(context.Context, string, string) ([]inventory.TraceRow, error) {
 	return []inventory.TraceRow{}, nil
+}
+
+func (m *mockPreparationService) TraceBatchPage(ctx context.Context, actor, id string, limit int, cursor string) (inventory.TracePage, error) {
+	if m.traceBatchPageFunc != nil {
+		return m.traceBatchPageFunc(ctx, actor, id, limit, cursor)
+	}
+	return inventory.TracePage{Items: []inventory.TraceRow{}}, nil
+}
+
+func (m *mockPreparationService) TracePatientPage(ctx context.Context, actor, id string, limit int, cursor string) (inventory.TracePage, error) {
+	if m.tracePatientPageFunc != nil {
+		return m.tracePatientPageFunc(ctx, actor, id, limit, cursor)
+	}
+	return inventory.TracePage{Items: []inventory.TraceRow{}}, nil
+}
+
+func (m *mockPreparationService) StockAvailabilityReport(ctx context.Context, actor, itemID string) (inventory.StockAvailabilityReport, error) {
+	if m.stockAvailabilityReportFunc != nil {
+		return m.stockAvailabilityReportFunc(ctx, actor, itemID)
+	}
+	return inventory.StockAvailabilityReport{Items: []inventory.StockReportItem{}, Batches: []inventory.StockBatch{}}, nil
 }
 
 func TestRecipeHTTPRoutes(t *testing.T) {
@@ -842,6 +866,146 @@ func TestConfirmConsumptionHTTPRoutes(t *testing.T) {
 			if rec.Code != tc.wantCode {
 				t.Fatalf("%s status = %d, want %d (%s)", tc.name, rec.Code, tc.wantCode, rec.Body.String())
 			}
+		}
+	})
+}
+
+func TestInventoryReportHTTPRoutes(t *testing.T) {
+	itemID := "10938471-2938-4819-9182-736451928374"
+	batchID := "b1111111-2222-4333-8444-555555555555"
+	patientID := "30ad6d29-79b0-4028-93c4-614df48ec3ea"
+	cursor := "next-trace-cursor"
+
+	var capturedLimit int
+	var capturedCursor string
+	mockSvc := &mockPreparationService{
+		stockAvailabilityReportFunc: func(ctx context.Context, actor, filterItemID string) (inventory.StockAvailabilityReport, error) {
+			if filterItemID == "bad-id" {
+				return inventory.StockAvailabilityReport{}, inventory.ErrValidation
+			}
+			var applied *string
+			if filterItemID != "" {
+				applied = &filterItemID
+			}
+			return inventory.StockAvailabilityReport{
+				GeneratedAt:  time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC),
+				ClinicDate:   "2026-10-31",
+				FilterItemID: applied,
+				Totals: inventory.StockReportTotals{
+					ConsumableGrams:    "1000.000",
+					BlockedGrams:       "300.000",
+					ExpiredGrams:       "250.000",
+					UnknownExpiryGrams: "200.000",
+				},
+				Items: []inventory.StockReportItem{
+					{
+						ItemID:             itemID,
+						ItemCode:           "BOT-ASHWA-001",
+						ItemDisplayName:    "Ashwagandha Root",
+						Active:             true,
+						ConsumableGrams:    "1000.000",
+						BlockedGrams:       "300.000",
+						ExpiredGrams:       "250.000",
+						UnknownExpiryGrams: "200.000",
+						BatchCount:         4,
+					},
+				},
+				Batches: []inventory.StockBatch{},
+			}, nil
+		},
+		traceBatchPageFunc: func(ctx context.Context, actor, id string, limit int, cur string) (inventory.TracePage, error) {
+			capturedLimit = limit
+			capturedCursor = cur
+			if cur == "bad-cursor" {
+				return inventory.TracePage{}, inventory.ErrValidation
+			}
+			return inventory.TracePage{
+				Items: []inventory.TraceRow{{
+					PatientID:          patientID,
+					PatientDisplayName: "Synthetic Patient",
+					BatchID:            id,
+					BatchReference:     "CLN-BATCH-A01",
+					QuantityGrams:      "30.000",
+					ConfirmedAt:        time.Date(2026, 10, 31, 8, 45, 0, 0, time.UTC),
+				}},
+				NextCursor: &cursor,
+			}, nil
+		},
+		tracePatientPageFunc: func(ctx context.Context, actor, id string, limit int, cur string) (inventory.TracePage, error) {
+			capturedLimit = limit
+			capturedCursor = cur
+			return inventory.TracePage{
+				Items:      []inventory.TraceRow{},
+				NextCursor: nil,
+			}, nil
+		},
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := NewRouter(nil, AuthRoutes{
+		Service:       mockSessionAuth{},
+		AllowedOrigin: "https://clinic.example",
+		Preparations:  mockSvc,
+	})
+
+	t.Run("GET /api/v1/reports/inventory/stock returns 200 OK with no-store and 422 on bad itemId", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/reports/inventory/stock?itemId="+itemID, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid-session"})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+		}
+		var report inventory.StockAvailabilityReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+			t.Fatalf("decode stock report: %v", err)
+		}
+		if report.Totals.ConsumableGrams != "1000.000" || report.FilterItemID == nil || *report.FilterItemID != itemID || len(report.Items) != 1 {
+			t.Fatalf("unexpected stock report: %+v", report)
+		}
+
+		badReq := httptest.NewRequest(http.MethodGet, "/api/v1/reports/inventory/stock?itemId=bad-id", nil)
+		badReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid-session"})
+		badRec := httptest.NewRecorder()
+		router.ServeHTTP(badRec, badReq)
+		if badRec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("bad itemId status = %d, want 422", badRec.Code)
+		}
+	})
+
+	t.Run("GET traceability endpoints forward limit/cursor and reject invalid limits", func(t *testing.T) {
+		batchReq := httptest.NewRequest(http.MethodGet, "/api/v1/reports/inventory/traceability/batches/"+batchID+"?limit=10&cursor=abc", nil)
+		batchReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid-session"})
+		batchRec := httptest.NewRecorder()
+		router.ServeHTTP(batchRec, batchReq)
+		if batchRec.Code != http.StatusOK || capturedLimit != 10 || capturedCursor != "abc" {
+			t.Fatalf("batch trace status=%d limit=%d cursor=%q", batchRec.Code, capturedLimit, capturedCursor)
+		}
+		var page inventory.TracePage
+		if err := json.Unmarshal(batchRec.Body.Bytes(), &page); err != nil {
+			t.Fatalf("decode trace page: %v", err)
+		}
+		if len(page.Items) != 1 || page.NextCursor == nil || *page.NextCursor != cursor {
+			t.Fatalf("unexpected trace page: %+v", page)
+		}
+
+		badLimit := httptest.NewRequest(http.MethodGet, "/api/v1/reports/inventory/traceability/patients/"+patientID+"?limit=500", nil)
+		badLimit.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid-session"})
+		badLimitRec := httptest.NewRecorder()
+		router.ServeHTTP(badLimitRec, badLimit)
+		if badLimitRec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid limit status = %d, want 422", badLimitRec.Code)
+		}
+
+		patientReq := httptest.NewRequest(http.MethodGet, "/api/v1/reports/inventory/traceability/patients/"+patientID+"?limit=25", nil)
+		patientReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid-session"})
+		patientRec := httptest.NewRecorder()
+		router.ServeHTTP(patientRec, patientReq)
+		if patientRec.Code != http.StatusOK || capturedLimit != 25 || capturedCursor != "" {
+			t.Fatalf("patient trace status=%d limit=%d cursor=%q", patientRec.Code, capturedLimit, capturedCursor)
 		}
 	})
 }

@@ -100,6 +100,32 @@ export type TraceRow = {
   patientId: string; patientDisplayName: string; sessionId: string; preparationId: string; batchId: string;
   batchReference: string; quantityGrams: string; confirmedBy: string; confirmedAt: string;
 };
+export type TracePage = { items: TraceRow[]; nextCursor?: string | null };
+export type StockReportTotals = {
+  consumableGrams: string;
+  blockedGrams: string;
+  expiredGrams: string;
+  unknownExpiryGrams: string;
+};
+export type StockReportItem = {
+  itemId: string;
+  itemCode: string;
+  itemDisplayName: string;
+  active: boolean;
+  consumableGrams: string;
+  blockedGrams: string;
+  expiredGrams: string;
+  unknownExpiryGrams: string;
+  batchCount: number;
+};
+export type StockAvailabilityReport = {
+  generatedAt: string;
+  clinicDate: string;
+  filterItemId: string | null;
+  totals: StockReportTotals;
+  items: StockReportItem[];
+  batches: StockBatch[];
+};
 export type RecipeInput = { code: string; displayName: string; baseYieldGrams: string; ingredients: { itemId: string; quantityGrams: string }[]; version?: number };
 export const listRecipes = () => apiGet<{ items: Recipe[] }>("/recipes");
 export const createRecipe = (input: RecipeInput) => apiMutation<Recipe>("/recipes", input);
@@ -116,5 +142,29 @@ export function listPreparations(
 export const savePreparation = (input: { patientId: string; sessionId: string; recipeId: string; targetYieldGrams: string }) => apiMutation<Preparation>("/preparations", input);
 export const confirmConsumption = (id: string, input: { operationId: string; allocations: { batchId: string; quantityGrams: string }[] }) =>
   apiMutation<Preparation>(`/preparations/${encodeURIComponent(id)}/confirm-consumption`, input);
-export const traceBatch = (id: string, signal?: AbortSignal) => apiGet<{ items: TraceRow[] }>(`/reports/inventory/traceability/batches/${encodeURIComponent(id)}`, signal);
-export const tracePatient = (id: string, signal?: AbortSignal) => apiGet<{ items: TraceRow[] }>(`/reports/inventory/traceability/patients/${encodeURIComponent(id)}`, signal);
+export function getStockAvailabilityReport(itemId = "", signal?: AbortSignal) {
+  const query = itemId ? `?itemId=${encodeURIComponent(itemId)}` : "";
+  return apiGet<StockAvailabilityReport>(`/reports/inventory/stock${query}`, signal);
+}
+export function traceBatch(
+  id: string,
+  signal?: AbortSignal,
+  options?: { limit?: number; cursor?: string },
+) {
+  const params = new URLSearchParams();
+  if (options?.limit) params.set("limit", String(options.limit));
+  if (options?.cursor) params.set("cursor", options.cursor);
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return apiGet<TracePage>(`/reports/inventory/traceability/batches/${encodeURIComponent(id)}${query}`, signal);
+}
+export function tracePatient(
+  id: string,
+  signal?: AbortSignal,
+  options?: { limit?: number; cursor?: string },
+) {
+  const params = new URLSearchParams();
+  if (options?.limit) params.set("limit", String(options.limit));
+  if (options?.cursor) params.set("cursor", options.cursor);
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return apiGet<TracePage>(`/reports/inventory/traceability/patients/${encodeURIComponent(id)}${query}`, signal);
+}
