@@ -107,7 +107,7 @@ export default function InventoryTrace() {
           <td>{row.batchReference}</td><td>{row.quantityGrams} g</td><td>{row.sessionId}</td>
           <td>{formatColombo(row.confirmedAt)}</td>
         </tr>) : <tr><td colSpan={5} className={styles.hint}>
-          {rows === null ? "Enter a batch or patient ID above and trace confirmed use." : "No confirmed use found for this record."}
+          {rows === null ? "Enter a batch or patient ID above and trace confirmed use." : "No matching consumption rows."}
         </td></tr>}</tbody>
       </table>
     </TableRegion>
