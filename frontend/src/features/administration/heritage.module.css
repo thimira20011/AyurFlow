@@ -9,7 +9,7 @@
   --ayur-control-border: #79816b;
   --ayur-sage: var(--staff-sage);
   --ayur-linen: #efebdf;
-  --ayur-paper: url('/brand/paper.png');
+  --ayur-paper: url('/brand/paper.webp');
   font-family: var(--font-dm-sans), sans-serif;
   font-size: 14px;
   line-height: 22px;

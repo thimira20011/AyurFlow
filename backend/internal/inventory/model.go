@@ -37,7 +37,16 @@ var (
 	batchRefPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{1,127}$`)
 	isoDatePattern   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	colomboZoneFixed = time.FixedZone("Asia/Colombo", 5*3600+30*60)
+	colomboLocation  = loadColomboLocation()
 )
+
+func loadColomboLocation() *time.Location {
+	loc, err := time.LoadLocation("Asia/Colombo")
+	if err != nil {
+		return colomboZoneFixed
+	}
+	return loc
+}
 
 // EligibilityStatus classifies whether a stock batch may be selected for consumption.
 type EligibilityStatus string
@@ -86,7 +95,7 @@ type StockBatch struct {
 	BlockedBy       *string           `json:"blockedBy,omitempty"`
 	BlockedAt       *time.Time        `json:"blockedAt,omitempty"`
 	Eligibility     EligibilityStatus `json:"eligibility"`
-	ReceivedBy      string            `json:"receivedBy"`
+	ReceivedBy      string            `json:"receivedBy,omitempty"`
 	ReceivedAt      time.Time         `json:"receivedAt"`
 }
 
@@ -218,11 +227,7 @@ func FormatMilligramsToGrams(mg int64) string {
 
 // ColomboDateString returns the YYYY-MM-DD date in Asia/Colombo for the given instant.
 func ColomboDateString(instant time.Time) string {
-	loc, err := time.LoadLocation("Asia/Colombo")
-	if err != nil {
-		loc = colomboZoneFixed
-	}
-	return instant.In(loc).Format("2006-01-02")
+	return instant.In(colomboLocation).Format("2006-01-02")
 }
 
 // ValidateISODate verifies that a string is a valid calendar date in YYYY-MM-DD format.

@@ -80,3 +80,28 @@ func TestLoadAuthPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDatabaseTLS(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		env       string
+		dsn       string
+		wantError bool
+	}{
+		{name: "dev allows disable", env: "development", dsn: "postgres://u:p@db.example.com:5432/app?sslmode=disable"},
+		{name: "pilot allows loopback disable", env: "pilot", dsn: "postgres://u:p@127.0.0.1:5432/app?sslmode=disable"},
+		{name: "pilot allows docker internal service", env: "pilot", dsn: "postgres://u:p@db:5432/app?sslmode=disable"},
+		{name: "pilot rejects remote without sslmode", env: "pilot", dsn: "postgres://u:p@ep-test.neon.tech:5432/app", wantError: true},
+		{name: "pilot rejects remote require", env: "pilot", dsn: "postgres://u:p@ep-test.neon.tech:5432/app?sslmode=require", wantError: true},
+		{name: "pilot accepts remote verify-full", env: "pilot", dsn: "postgres://u:p@ep-test.neon.tech:5432/app?sslmode=verify-full"},
+		{name: "production rejects internal disable", env: "production", dsn: "postgres://u:p@db:5432/app?sslmode=disable", wantError: true},
+		{name: "production accepts verify-full", env: "production", dsn: "postgres://u:p@db.clinic.lk:5432/app?sslmode=verify-full"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateDatabaseTLS(tc.env, tc.dsn)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("validateDatabaseTLS(%q) err=%v wantError=%v", tc.env, err, tc.wantError)
+			}
+		})
+	}
+}

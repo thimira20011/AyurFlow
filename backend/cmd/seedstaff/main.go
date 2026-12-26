@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ayurflow/backend/internal/audit"
 	"ayurflow/backend/internal/auth"
 	"ayurflow/backend/internal/config"
 	"ayurflow/backend/internal/platform/database"
@@ -73,7 +74,7 @@ func readInput(getenv func(string) string) (input, error) {
 	}
 	login := strings.ToLower(strings.TrimSpace(getenv("SEED_STAFF_LOGIN")))
 	password := getenv("SEED_STAFF_PASSWORD")
-	if !loginPattern.MatchString(login) || !utf8.ValidString(password) || utf8.RuneCountInString(password) < 12 || len(password) > 1024 {
+	if !loginPattern.MatchString(login) || !utf8.ValidString(password) || utf8.RuneCountInString(password) < 15 || len(password) > 1024 {
 		return input{}, errors.New("invalid staff seed input")
 	}
 	roleInput := getenv("SEED_STAFF_ROLES")
@@ -113,6 +114,14 @@ func seed(ctx context.Context, pool *pgxpool.Pool, login, passwordHash string, r
 		if _, err := tx.Exec(ctx, `INSERT INTO staff_roles(staff_id, role_code) VALUES ($1, $2)`, staffID, role); err != nil {
 			return err
 		}
+	}
+	if err := audit.Write(ctx, tx, audit.Event{
+		ActorID:       staffID,
+		Action:        "staff.created",
+		Object:        audit.Object{Type: "staff", ID: staffID},
+		ChangedFields: []string{"roles"},
+	}); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }

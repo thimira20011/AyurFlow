@@ -75,6 +75,12 @@ func TestConsultationDraftServiceIntegration(t *testing.T) {
 	if _, err := service.Get(ctx, other, patientID, created.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("other actor read clinical text: %v", err)
 	}
+	if _, err := service.UpdateByID(ctx, other, created.ID, 0, ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("unauthorized UpdateByID with invalid draft leaked record existence: %v", err)
+	}
+	if _, err := service.AddCorrectionByID(ctx, other, created.ID, "", ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("unauthorized AddCorrectionByID with invalid addendum leaked record existence: %v", err)
+	}
 	if _, err := service.Get(ctx, actor, patientID, otherPatientID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown consultation must be hidden: %v", err)
 	}

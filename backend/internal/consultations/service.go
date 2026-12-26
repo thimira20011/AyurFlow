@@ -142,8 +142,8 @@ func (s *Service) GetByID(ctx context.Context, actor, id string) (Consultation, 
 	return found, err
 }
 
-// UpdateByID resolves the patient link before invoking the versioned service
-// transaction. Patient IDs on consultations have no application update path.
+// UpdateByID resolves the patient link and authorizes inside the same
+// transaction before validating payload fields, preventing UUID existence oracles.
 func (s *Service) UpdateByID(ctx context.Context, actor, id string, version int64, draftText string) (Consultation, error) {
 	if !validUUID(actor) {
 		return Consultation{}, ErrForbidden
@@ -154,15 +154,19 @@ func (s *Service) UpdateByID(ctx context.Context, actor, id string, version int6
 	if s == nil || s.pool == nil || s.access == nil {
 		return Consultation{}, ErrForbidden
 	}
-	var patientID string
-	err := s.pool.QueryRow(ctx, `SELECT patient_id::text FROM consultations WHERE id=$1`, id).Scan(&patientID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Consultation{}, ErrNotFound
-	}
-	if err != nil {
-		return Consultation{}, err
-	}
-	return s.Update(ctx, actor, patientID, id, version, draftText)
+	var updated Consultation
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		patientID, err := consultationPatientID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.access.CanEdit(ctx, tx, actor, patientID, id); err != nil {
+			return err
+		}
+		updated, err = updateConsultationTx(ctx, tx, actor, patientID, id, version, draftText)
+		return err
+	})
+	return updated, err
 }
 
 func (s *Service) Create(ctx context.Context, actor, patientID, draftText string) (Consultation, error) {
@@ -237,9 +241,6 @@ func (s *Service) Update(ctx context.Context, actor, patientID, id string, versi
 	if !validUUID(patientID) || !validUUID(id) {
 		return Consultation{}, ErrNotFound
 	}
-	if version <= 0 || !validDraft(draftText) {
-		return Consultation{}, ErrInvalidDraft
-	}
 	if s == nil || s.pool == nil || s.access == nil {
 		return Consultation{}, ErrForbidden
 	}
@@ -248,38 +249,46 @@ func (s *Service) Update(ctx context.Context, actor, patientID, id string, versi
 		if err := s.access.CanEdit(ctx, tx, actor, patientID, id); err != nil {
 			return err
 		}
-		var currentVersion int64
-		var status string
-		err := tx.QueryRow(ctx, `SELECT record_version, status FROM consultations
-			WHERE id=$1 AND patient_id=$2 FOR UPDATE`, id, patientID).Scan(&currentVersion, &status)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if status != "draft" {
-			return ErrNotDraft
-		}
-		if currentVersion != version {
-			return ErrStaleVersion
-		}
-		if _, err := tx.Exec(ctx, `UPDATE consultations SET draft_text=$3,
-			record_version=record_version+1, updated_at=clock_timestamp(), updated_by=$4
-			WHERE id=$1 AND patient_id=$2`, id, patientID, draftText, actor); err != nil {
-			return err
-		}
-		if err := audit.Write(ctx, tx, audit.Event{
-			ActorID: actor, Action: "consultation.updated",
-			Object:        audit.Object{Type: "consultation", ID: id},
-			ChangedFields: []string{"draft_text"},
-		}); err != nil {
-			return err
-		}
-		updated, err = readConsultation(ctx, tx, patientID, id)
+		var err error
+		updated, err = updateConsultationTx(ctx, tx, actor, patientID, id, version, draftText)
 		return err
 	})
 	return updated, err
+}
+
+func updateConsultationTx(ctx context.Context, tx pgx.Tx, actor, patientID, id string, version int64, draftText string) (Consultation, error) {
+	if version <= 0 || !validDraft(draftText) {
+		return Consultation{}, ErrInvalidDraft
+	}
+	var currentVersion int64
+	var status string
+	err := tx.QueryRow(ctx, `SELECT record_version, status FROM consultations
+		WHERE id=$1 AND patient_id=$2 FOR UPDATE`, id, patientID).Scan(&currentVersion, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Consultation{}, ErrNotFound
+	}
+	if err != nil {
+		return Consultation{}, err
+	}
+	if status != "draft" {
+		return Consultation{}, ErrNotDraft
+	}
+	if currentVersion != version {
+		return Consultation{}, ErrStaleVersion
+	}
+	if _, err := tx.Exec(ctx, `UPDATE consultations SET draft_text=$3,
+		record_version=record_version+1, updated_at=clock_timestamp(), updated_by=$4
+		WHERE id=$1 AND patient_id=$2`, id, patientID, draftText, actor); err != nil {
+		return Consultation{}, err
+	}
+	if err := audit.Write(ctx, tx, audit.Event{
+		ActorID: actor, Action: "consultation.updated",
+		Object:        audit.Object{Type: "consultation", ID: id},
+		ChangedFields: []string{"draft_text"},
+	}); err != nil {
+		return Consultation{}, err
+	}
+	return readConsultation(ctx, tx, patientID, id)
 }
 
 // Sign freezes the current draft as the original signed record. A concurrent
@@ -291,9 +300,6 @@ func (s *Service) Sign(ctx context.Context, actor, patientID, id string, version
 	if !validUUID(patientID) || !validUUID(id) {
 		return Consultation{}, ErrNotFound
 	}
-	if version <= 0 {
-		return Consultation{}, ErrStaleVersion
-	}
 	if s == nil || s.pool == nil || s.access == nil {
 		return Consultation{}, ErrForbidden
 	}
@@ -302,40 +308,48 @@ func (s *Service) Sign(ctx context.Context, actor, patientID, id string, version
 		if err := s.access.CanEdit(ctx, tx, actor, patientID, id); err != nil {
 			return err
 		}
-		var currentVersion int64
-		var status string
-		err := tx.QueryRow(ctx, `SELECT record_version, status FROM consultations
-			WHERE id=$1 AND patient_id=$2 FOR UPDATE`, id, patientID).Scan(&currentVersion, &status)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if status != "draft" {
-			return ErrNotDraft
-		}
-		if currentVersion != version {
-			return ErrStaleVersion
-		}
-		_, err = tx.Exec(ctx, `UPDATE consultations SET status='signed', signed_text=draft_text,
-			draft_text=NULL, signed_by=$3, signed_at=clock_timestamp(),
-			record_version=record_version+1, updated_at=clock_timestamp(), updated_by=$3
-			WHERE id=$1 AND patient_id=$2`, id, patientID, actor)
-		if err != nil {
-			return err
-		}
-		if err := audit.Write(ctx, tx, audit.Event{
-			ActorID: actor, Action: "consultation.signed",
-			Object:        audit.Object{Type: "consultation", ID: id},
-			ChangedFields: []string{"status", "signed_text", "signed_by", "signed_at"},
-		}); err != nil {
-			return err
-		}
-		signed, err = readConsultation(ctx, tx, patientID, id)
+		var err error
+		signed, err = signConsultationTx(ctx, tx, actor, patientID, id, version)
 		return err
 	})
 	return signed, err
+}
+
+func signConsultationTx(ctx context.Context, tx pgx.Tx, actor, patientID, id string, version int64) (Consultation, error) {
+	if version <= 0 {
+		return Consultation{}, ErrStaleVersion
+	}
+	var currentVersion int64
+	var status string
+	err := tx.QueryRow(ctx, `SELECT record_version, status FROM consultations
+		WHERE id=$1 AND patient_id=$2 FOR UPDATE`, id, patientID).Scan(&currentVersion, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Consultation{}, ErrNotFound
+	}
+	if err != nil {
+		return Consultation{}, err
+	}
+	if status != "draft" {
+		return Consultation{}, ErrNotDraft
+	}
+	if currentVersion != version {
+		return Consultation{}, ErrStaleVersion
+	}
+	_, err = tx.Exec(ctx, `UPDATE consultations SET status='signed', signed_text=draft_text,
+		draft_text=NULL, signed_by=$3, signed_at=clock_timestamp(),
+		record_version=record_version+1, updated_at=clock_timestamp(), updated_by=$3
+		WHERE id=$1 AND patient_id=$2`, id, patientID, actor)
+	if err != nil {
+		return Consultation{}, err
+	}
+	if err := audit.Write(ctx, tx, audit.Event{
+		ActorID: actor, Action: "consultation.signed",
+		Object:        audit.Object{Type: "consultation", ID: id},
+		ChangedFields: []string{"status", "signed_text", "signed_by", "signed_at"},
+	}); err != nil {
+		return Consultation{}, err
+	}
+	return readConsultation(ctx, tx, patientID, id)
 }
 
 func (s *Service) SignByID(ctx context.Context, actor, id string, version int64) (Consultation, error) {
@@ -348,15 +362,19 @@ func (s *Service) SignByID(ctx context.Context, actor, id string, version int64)
 	if s == nil || s.pool == nil || s.access == nil {
 		return Consultation{}, ErrForbidden
 	}
-	var patientID string
-	err := s.pool.QueryRow(ctx, `SELECT patient_id::text FROM consultations WHERE id=$1`, id).Scan(&patientID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Consultation{}, ErrNotFound
-	}
-	if err != nil {
-		return Consultation{}, err
-	}
-	return s.Sign(ctx, actor, patientID, id, version)
+	var signed Consultation
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		patientID, err := consultationPatientID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.access.CanEdit(ctx, tx, actor, patientID, id); err != nil {
+			return err
+		}
+		signed, err = signConsultationTx(ctx, tx, actor, patientID, id, version)
+		return err
+	})
+	return signed, err
 }
 
 // AddCorrection appends a separately dated correction without changing the
@@ -368,9 +386,6 @@ func (s *Service) AddCorrection(ctx context.Context, actor, patientID, id, reaso
 	if !validUUID(patientID) || !validUUID(id) {
 		return Addendum{}, ErrNotFound
 	}
-	if !validReason(reason) || !validDraft(body) {
-		return Addendum{}, ErrInvalidAddendum
-	}
 	if s == nil || s.pool == nil || s.access == nil {
 		return Addendum{}, ErrForbidden
 	}
@@ -379,32 +394,45 @@ func (s *Service) AddCorrection(ctx context.Context, actor, patientID, id, reaso
 		if err := s.access.CanEdit(ctx, tx, actor, patientID, id); err != nil {
 			return err
 		}
-		var status string
-		err := tx.QueryRow(ctx, `SELECT status FROM consultations
-			WHERE id=$1 AND patient_id=$2 FOR UPDATE`, id, patientID).Scan(&status)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if status != "signed" {
-			return ErrNotSigned
-		}
-		err = tx.QueryRow(ctx, `INSERT INTO consultation_addenda(consultation_id,author_id,reason,body)
-			VALUES ($1,$2,$3,$4) RETURNING id::text, consultation_id::text,
-			author_id::text, created_at, reason, body`, id, actor, reason, body).Scan(
-			&added.ID, &added.ConsultationID, &added.AuthorID, &added.CreatedAt, &added.Reason, &added.Body,
-		)
-		if err != nil {
-			return err
-		}
-		return audit.Write(ctx, tx, audit.Event{
-			ActorID: actor, Action: "consultation.addendum_created",
-			Object: audit.Object{Type: "consultation_addendum", ID: added.ID},
-		})
+		var err error
+		added, err = addCorrectionTx(ctx, tx, actor, patientID, id, reason, body)
+		return err
 	})
 	return added, err
+}
+
+func addCorrectionTx(ctx context.Context, tx pgx.Tx, actor, patientID, id, reason, body string) (Addendum, error) {
+	if !validReason(reason) || !validDraft(body) {
+		return Addendum{}, ErrInvalidAddendum
+	}
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM consultations
+		WHERE id=$1 AND patient_id=$2 FOR UPDATE`, id, patientID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Addendum{}, ErrNotFound
+	}
+	if err != nil {
+		return Addendum{}, err
+	}
+	if status != "signed" {
+		return Addendum{}, ErrNotSigned
+	}
+	var added Addendum
+	err = tx.QueryRow(ctx, `INSERT INTO consultation_addenda(consultation_id,author_id,reason,body)
+		VALUES ($1,$2,$3,$4) RETURNING id::text, consultation_id::text,
+		author_id::text, created_at, reason, body`, id, actor, reason, body).Scan(
+		&added.ID, &added.ConsultationID, &added.AuthorID, &added.CreatedAt, &added.Reason, &added.Body,
+	)
+	if err != nil {
+		return Addendum{}, err
+	}
+	if err := audit.Write(ctx, tx, audit.Event{
+		ActorID: actor, Action: "consultation.addendum_created",
+		Object: audit.Object{Type: "consultation_addendum", ID: added.ID},
+	}); err != nil {
+		return Addendum{}, err
+	}
+	return added, nil
 }
 
 func (s *Service) AddCorrectionByID(ctx context.Context, actor, id, reason, body string) (Addendum, error) {
@@ -417,15 +445,19 @@ func (s *Service) AddCorrectionByID(ctx context.Context, actor, id, reason, body
 	if s == nil || s.pool == nil || s.access == nil {
 		return Addendum{}, ErrForbidden
 	}
-	var patientID string
-	err := s.pool.QueryRow(ctx, `SELECT patient_id::text FROM consultations WHERE id=$1`, id).Scan(&patientID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Addendum{}, ErrNotFound
-	}
-	if err != nil {
-		return Addendum{}, err
-	}
-	return s.AddCorrection(ctx, actor, patientID, id, reason, body)
+	var added Addendum
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		patientID, err := consultationPatientID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.access.CanEdit(ctx, tx, actor, patientID, id); err != nil {
+			return err
+		}
+		added, err = addCorrectionTx(ctx, tx, actor, patientID, id, reason, body)
+		return err
+	})
+	return added, err
 }
 
 func validDraft(value string) bool {

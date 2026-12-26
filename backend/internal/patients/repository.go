@@ -10,21 +10,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-func readPatient(ctx context.Context, tx pgx.Tx, id string) (Patient, error) {
+const patientSelectColumns = `p.id::text, p.registry_number, p.display_name, p.birth_date::text, p.gender, p.phone, p.address, p.postal_code, p.record_version,
+		p.created_at, p.updated_at, i.identity_type, i.original_value`
+
+func scanPatientRow(scanner interface{ Scan(dest ...any) error }) (Patient, error) {
 	var patient Patient
 	var registryNumber int64
 	var birthDate, gender, phone, address, postalCode, identityType, identityValue pgtype.Text
-	// Read demographics and optional identity from one committed statement snapshot.
-	err := tx.QueryRow(ctx, `SELECT p.id::text, p.registry_number, p.display_name, p.birth_date::text, p.gender, p.phone, p.address, p.postal_code, p.record_version,
-		p.created_at, p.updated_at, i.identity_type, i.original_value
-		FROM patients p LEFT JOIN patient_identities i ON i.patient_id = p.id
-		WHERE p.id = $1`, id).Scan(
+	err := scanner.Scan(
 		&patient.ID, &registryNumber, &patient.DisplayName, &birthDate, &gender, &phone, &address, &postalCode, &patient.Version,
 		&patient.CreatedAt, &patient.UpdatedAt, &identityType, &identityValue,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Patient{}, ErrNotFound
-	}
 	if err != nil {
 		return Patient{}, err
 	}
@@ -48,6 +44,17 @@ func readPatient(ctx context.Context, tx pgx.Tx, id string) (Patient, error) {
 		patient.Identity = &IdentityInput{Type: identityType.String, Value: identityValue.String}
 	}
 	return patient, nil
+}
+
+func readPatient(ctx context.Context, tx pgx.Tx, id string) (Patient, error) {
+	// Read demographics and optional identity from one committed statement snapshot.
+	patient, err := scanPatientRow(tx.QueryRow(ctx, `SELECT `+patientSelectColumns+`
+		FROM patients p LEFT JOIN patient_identities i ON i.patient_id = p.id
+		WHERE p.id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Patient{}, ErrNotFound
+	}
+	return patient, err
 }
 
 func identityError(err error) error {

@@ -52,7 +52,7 @@ func (s *Service) Get(ctx context.Context, actor, planID string) (Detail, error)
 	var detail Detail
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		detail.Plan, err = lockPlan(ctx, tx, actor, planID)
+		detail.Plan, err = readPlan(ctx, tx, actor, planID)
 		if err != nil {
 			return err
 		}

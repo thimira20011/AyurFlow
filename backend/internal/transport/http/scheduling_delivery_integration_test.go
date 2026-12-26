@@ -212,7 +212,7 @@ func TestSchedulingDeliveryHTTPLifecycleIntegration(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT observations FROM therapy_sessions WHERE id=$1`, f.booked[0].ID).Scan(&saved); err != nil || saved != observation {
 		t.Fatal("saved Unicode observations differ from response")
 	}
-	listPath := "/api/v1/sessions?start=" + f.booked[0].StartsAt.Format(time.RFC3339) + "&end=" + f.booked[0].EndsAt.Format(time.RFC3339)
+	listPath := "/api/v1/sessions?start=" + f.booked[0].StartsAt.UTC().Format(time.RFC3339) + "&end=" + f.booked[0].EndsAt.UTC().Format(time.RFC3339)
 	for _, tc := range []struct {
 		name, token           string
 		wantStatus, wantItems int

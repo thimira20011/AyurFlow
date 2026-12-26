@@ -1,7 +1,9 @@
 export function formatClinicDateTime(isoTimestamp: string): string {
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) return "Invalid date";
   return new Intl.DateTimeFormat("en-LK", {
     dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Colombo",
-  }).format(new Date(isoTimestamp));
+  }).format(parsed);
 }
 
 // Formatting only. Authoritative arithmetic uses integer minor units in Go/SQL.

@@ -20,7 +20,9 @@ services:
     restart: unless-stopped
 
   migrate:
-    build: ./backend
+    build:
+      context: ./backend
+      target: maintenance
     entrypoint: ["migrate"]
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-ayurflow}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ayurflow}?sslmode=disable
@@ -30,7 +32,9 @@ services:
     restart: "no"
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      target: runtime
     environment:
       APP_ENV: development
       HTTP_ADDR: 0.0.0.0:8080

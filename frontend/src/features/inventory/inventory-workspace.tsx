@@ -229,12 +229,12 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
   // Receive Stock Batch form state
   const [batchItemId, setBatchItemId] = useState<string>(preview ? "d-item-ashwagandha" : "");
   const [batchReferenceInput, setBatchReferenceInput] = useState<string>("");
-  const [receivedGramsInput, setReceivedGramsInput] = useState<string>("1000.000");
-  const [expiresAtInput, setExpiresAtInput] = useState<string>("2027-06-30");
+  const [receivedGramsInput, setReceivedGramsInput] = useState<string>(preview ? "1000.000" : "");
+  const [expiresAtInput, setExpiresAtInput] = useState<string>(preview ? "2027-06-30" : "");
 
   // Block Stock Batch form state
   const [blockTargetId, setBlockTargetId] = useState<string>(preview ? "d-batch-ashwa-b" : "");
-  const [blockReason, setBlockReason] = useState<string>("Quality inspection hold — moisture check");
+  const [blockReason, setBlockReason] = useState<string>(preview ? "Quality inspection hold — moisture check" : "");
 
   const [batchMessage, setBatchMessage] = useState<{ tone: "info" | "error"; text: string } | null>(null);
 
@@ -356,6 +356,7 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
 
   const handleCreateItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!newItemCode.trim() || !newItemName.trim()) {
       setBatchMessage({ tone: "error", text: "Error (422): Both item code and display name are required." });
       return;
@@ -398,6 +399,7 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
 
   const handleDeactivateItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!deactivateItemId || !deactivateReason.trim()) {
       setBatchMessage({ tone: "error", text: "Error (422): Select an active item and enter a nonblank deactivation reason." });
       return;
@@ -436,6 +438,7 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
 
   const handleReceiveBatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const mg = parseMilligrams(receivedGramsInput);
     if (!batchItemId || !batchReferenceInput.trim() || !mg) {
       setBatchMessage({
@@ -507,6 +510,7 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
 
   const handleBlockBatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!blockTargetId || !blockReason.trim()) {
       setBatchMessage({
         tone: "error",
@@ -638,7 +642,7 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
       )}
 
       <header className={styles.headerArea}>
-        <p className={styles.kicker}>Dispensary &amp; Botanical Inventory · Member D (SRS INV-01–04, PRE-01–06)</p>
+        <p className={styles.kicker}>Dispensary &amp; Botanical Inventory</p>
         <div className={styles.headingRow}>
           <div>
             <h1 className={styles.title}>Botanical Batches, Flat Recipes &amp; Traceability</h1>
@@ -674,9 +678,9 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
           <div className={styles.statSub}>Evaluated against Asia/Colombo date ({clinicDate})</div>
         </div>
         <div className={styles.statCard}>
-          <div className={styles.statLabel}>Unknown Expiry (SRS §8 Gate)</div>
+          <div className={styles.statLabel}>Unknown Expiry</div>
           <div className={styles.statValue}>{summary.unknownExpiryGrams} g</div>
-          <div className={styles.statSub}>Not consumable until DEC03 policy / date verified</div>
+          <div className={styles.statSub}>Not consumable until an expiry date is verified</div>
         </div>
       </section>
 
@@ -818,7 +822,7 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
               </div>
               <div className={styles.fieldGroup}>
                 <label className={styles.label} htmlFor="expires-at-input">
-                  Expiry date (<code>YYYY-MM-DD</code> in Asia/Colombo; leave blank to test Unknown Expiry gate)
+                  Expiry date (<code>YYYY-MM-DD</code> in Asia/Colombo; leave blank if unknown)
                 </label>
                 <input
                   id="expires-at-input"
@@ -951,11 +955,11 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
                 <table className={styles.table}>
                   <thead>
                     <tr>
-                      <th>Batch Ref &amp; Botanical Item</th>
-                      <th>Received</th>
-                      <th>Remaining</th>
-                      <th>Expiry (Colombo)</th>
-                      <th>Eligibility Badge</th>
+                      <th scope="col">Batch Ref &amp; Botanical Item</th>
+                      <th scope="col">Received</th>
+                      <th scope="col">Remaining</th>
+                      <th scope="col">Expiry (Colombo)</th>
+                      <th scope="col">Eligibility Badge</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1010,7 +1014,7 @@ export default function InventoryWorkspace({ preview = false }: { preview?: bool
         </div>
       )}
 
-      {!preview && activeTab !== "batches" && <InventoryLiveWorkflows tab={activeTab} items={items} batches={batches} refreshBatches={() => loadLiveInventory(eligibleOnlyFilter)} />}
+      {!preview && <InventoryLiveWorkflows tab={activeTab} items={items} batches={batches} refreshBatches={() => loadLiveInventory(eligibleOnlyFilter)} />}
 
       {preview && activeTab === "recipes" && (
         <div className={styles.splitGrid}>

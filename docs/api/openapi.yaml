@@ -1,13 +1,35 @@
-openapi: 3.0.3
+openapi: 3.1.0
 info:
-  title: AyurFlow starter API
-  version: 0.1.0
-  description: Published operational contract. Optional auth, protected patient and staff-administration endpoints are implemented with explicit auth configuration; review packets are auth-03-contract.md, auth-04-staff.md and shared-contract.md. Publication of those paths awaits DEC07 and reviewer approval.
+  title: AyurFlow Clinic API
+  version: 1.0.0
+  description: >-
+    Truthful HTTP contract for the AyurFlow single-clinic staff application.
+    All endpoints under /api/v1 except /health, /ready, and /auth/login require
+    an active server-backed __Host-ayurflow_session cookie (HttpOnly, Secure,
+    SameSite=Strict). State-changing requests also require matching Origin/Fetch
+    Metadata headers and the current rotated X-CSRF-Token from /auth/login or
+    /auth/session. Protected business routes are enabled only when explicit
+    DEC07 session/throttle settings and an HTTPS AUTH_ALLOWED_ORIGIN are configured.
 servers:
   - url: /api/v1
+tags:
+  - name: System
+  - name: Auth
+  - name: Administration
+  - name: Patients
+  - name: Clinical Assignments
+  - name: Consultations
+  - name: Care Plans
+  - name: Scheduling
+  - name: Inventory
+  - name: Recipes & Preparations
+  - name: Billing
+  - name: Reports
+
 paths:
   /health:
     get:
+      tags: [System]
       operationId: getHealth
       summary: Process liveness
       responses:
@@ -15,35 +37,1609 @@ paths:
           description: The API process is responding.
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Status'
+              schema: { $ref: '#/components/schemas/Status' }
+
   /ready:
     get:
+      tags: [System]
       operationId: getReadiness
       summary: Database connectivity readiness
-      description: Confirms database connectivity only; does not certify schema or business-feature readiness.
+      description: Confirms PostgreSQL connectivity only; does not certify schema or clinic acceptance readiness.
       responses:
         '200':
           description: Database connection is available.
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Status'
+              schema: { $ref: '#/components/schemas/Status' }
         '503':
-          description: Database is unavailable.
+          $ref: '#/components/responses/Unavailable'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Authenticate a clinic staff account
+      description: >-
+        Enforces same-origin, per-IP token-bucket rate limiting, and per-identifier
+        PostgreSQL login throttling. Issues a __Host-ayurflow_session cookie
+        (HttpOnly, Secure, SameSite=Strict) and returns a fresh CSRF token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [loginIdentifier, password]
+              additionalProperties: false
+              properties:
+                loginIdentifier: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Authenticated session metadata and CSRF token.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /auth/session:
+    get:
+      tags: [Auth]
+      operationId: getSession
+      summary: Validate active staff session and rotate CSRF token
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Active session metadata with rotated CSRF token.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Revoke active staff session and clear cookie
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        '204': { description: Session revoked and cookie cleared. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /admin/staff:
+    get:
+      tags: [Administration]
+      operationId: listStaff
+      summary: List managed staff accounts and role catalog (administrator)
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Staff accounts and clinic role catalog.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                type: object
+                required: [items, roles]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/StaffAccount' } }
+                  roles: { type: array, items: { $ref: '#/components/schemas/RoleDefinition' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Administration]
+      operationId: createStaff
+      summary: Create a controlled staff account (administrator)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [loginIdentifier, password, roles]
+              additionalProperties: false
+              properties:
+                loginIdentifier: { type: string, maxLength: 64 }
+                password: { type: string, format: password, minLength: 15 }
+                roles: { type: array, minItems: 1, items: { type: string } }
+      responses:
+        '201':
+          description: Created staff account (audit event staff.created recorded atomically).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffAccount' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/staff/{id}/roles:
+    put:
+      tags: [Administration]
+      operationId: updateStaffRoles
+      summary: Replace staff roles and revoke target sessions (administrator; self-edit forbidden)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roles]
+              additionalProperties: false
+              properties:
+                roles: { type: array, minItems: 1, items: { type: string } }
+      responses:
+        '200':
+          description: Updated staff account; target sessions revoked atomically.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffAccount' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/staff/{id}/disable:
+    post:
+      tags: [Administration]
+      operationId: disableStaff
+      summary: Disable a staff account and revoke its sessions (administrator; self-disable forbidden)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '204': { description: Account disabled and sessions revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /patient-identity-confirmations:
+    post:
+      tags: [Patients]
+      operationId: confirmPatientIdentityNoId
+      summary: Confirm patient identity without NIC/passport via three attributes (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName, birthDate]
+              additionalProperties: false
+              properties:
+                displayName: { type: string }
+                birthDate: { type: string, format: date }
+                phone: { type: string }
+                postalCode: { type: string }
+      responses:
+        '200':
+          description: Single uniquely matched patient record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Patient' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /patients:
+    get:
+      tags: [Patients]
+      operationId: searchPatients
+      summary: Search permitted patient records (receptionist, up to 25 results)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Matching permitted patient demographics.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Patient' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    post:
+      tags: [Patients]
+      operationId: registerPatient
+      summary: Register a patient with optional normalized NIC/passport (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PatientRegistration' }
+      responses:
+        '201':
+          description: Registered patient record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Patient' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /patients/{id}:
+    get:
+      tags: [Patients]
+      operationId: getPatient
+      summary: Fetch one permitted patient record (receptionist)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Patient demographic record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Patient' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Patients]
+      operationId: updatePatient
+      summary: Update patient demographics with optimistic concurrency version (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+                displayName: { type: string }
+                birthDate: { type: ['string', 'null'], format: date }
+                gender: { type: ['string', 'null'], enum: [MALE, FEMALE, OTHER, UNDISCLOSED, null] }
+                phone: { type: ['string', 'null'] }
+                address: { type: ['string', 'null'] }
+                postalCode: { type: ['string', 'null'] }
+                identity: { oneOf: [{ $ref: '#/components/schemas/PatientIdentity' }, { type: 'null' }] }
+      responses:
+        '200':
+          description: Updated patient demographic record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Patient' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /patients/{id}/clinical-assignments:
+    post:
+      tags: [Clinical Assignments]
+      operationId: grantClinicalAssignment
+      summary: Assign an active clinician to a patient (administrator; self-assignment forbidden)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clinicianId]
+              additionalProperties: false
+              properties:
+                clinicianId: { type: string, format: uuid }
+      responses:
+        '201': { description: Clinical assignment granted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /patients/{id}/clinical-assignments/{clinicianId}:
+    delete:
+      tags: [Clinical Assignments]
+      operationId: revokeClinicalAssignment
+      summary: Revoke a clinician assignment for a patient (administrator)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: clinicianId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Assignment revoked (historical audit retained). }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /patients/{id}/consultations:
+    get:
+      tags: [Consultations]
+      operationId: listConsultations
+      summary: List consultation summaries for an assigned patient (assigned clinician only)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Consultation summaries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { type: object } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Consultations]
+      operationId: createConsultation
+      summary: Create a draft consultation note (assigned clinician only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [draftText]
+              additionalProperties: false
+              properties:
+                draftText: { type: string }
+      responses:
+        '201': { description: Created draft consultation record. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /consultations/{id}:
+    get:
+      tags: [Consultations]
+      operationId: getConsultation
+      summary: Read one consultation record and addenda (assigned clinician only)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Full consultation record including addenda. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Consultations]
+      operationId: updateConsultationDraft
+      summary: Update an unsigned consultation draft with optimistic version (assigned clinician only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, draftText]
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+                draftText: { type: string }
+      responses:
+        '200': { description: Updated draft consultation. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /consultations/{id}/sign:
+    post:
+      tags: [Consultations]
+      operationId: signConsultation
+      summary: Permanently sign and lock a consultation note (assigned clinician only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+      responses:
+        '200': { description: Signed immutable consultation record. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /consultations/{id}/addenda:
+    post:
+      tags: [Consultations]
+      operationId: addConsultationAddendum
+      summary: Append a dated correction addendum to a signed consultation (assigned clinician only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, body]
+              additionalProperties: false
+              properties:
+                reason: { type: string }
+                body: { type: string }
+      responses:
+        '201': { description: Recorded immutable addendum. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /patients/{id}/plans:
+    get:
+      tags: [Care Plans]
+      operationId: listPatientPlans
+      summary: List care plans for an assigned patient (assigned clinician)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Patient care plans. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Care Plans]
+      operationId: createPatientPlan
+      summary: Create a draft ordered care pathway (assigned clinician)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [consultationId, summary]
+              additionalProperties: false
+              properties:
+                consultationId: { type: string, format: uuid }
+                summary: { type: string }
+      responses:
+        '201': { description: Created draft care plan with ordered stages. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /plans/{id}:
+    get:
+      tags: [Care Plans]
+      operationId: getPlan
+      summary: Read one care plan, stages and decision history (assigned clinician)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Care plan detail. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /plans/{id}/start:
+    post:
+      tags: [Care Plans]
+      operationId: startPlan
+      summary: Activate a draft care plan (assigned clinician)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionRequest' }
+      responses:
+        '200': { description: Activated care plan. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /plans/{id}/stages/{stageId}/approve:
+    post:
+      tags: [Care Plans]
+      operationId: approvePlanStage
+      summary: Approve the current stage with required readiness checks (assigned clinician)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: stageId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, confirmedChecks]
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+                confirmedChecks: { type: array, items: { type: string } }
+      responses:
+        '200': { description: Plan with approved current stage. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /plans/{id}/advance:
+    post:
+      tags: [Care Plans]
+      operationId: advancePlan
+      summary: Advance an active plan to the next stage or completion (assigned clinician)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionRequest' }
+      responses:
+        '200': { description: Advanced or completed plan. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /plans/{id}/hold:
+    post:
+      tags: [Care Plans]
+      operationId: holdPlan
+      summary: Place an active care plan on clinical hold with reason (assigned clinician)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanDecisionRequest' }
+      responses:
+        '200': { description: Plan placed on hold; new session starts are blocked. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /plans/{id}/resume:
+    post:
+      tags: [Care Plans]
+      operationId: resumePlan
+      summary: Resume a held care plan with reason (assigned clinician)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanDecisionRequest' }
+      responses:
+        '200': { description: Resumed care plan. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /plans/{id}/cancel:
+    post:
+      tags: [Care Plans]
+      operationId: cancelPlan
+      summary: Permanently cancel a non-terminal care plan with reason (assigned clinician)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanDecisionRequest' }
+      responses:
+        '200': { description: Cancelled care plan (history retained). }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /scheduling/booking-stages:
+    get:
+      tags: [Scheduling]
+      operationId: listBookingStages
+      summary: List booking-eligible approved stages for a patient (receptionist)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: patientId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: afterPlanId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Paginated eligible plan/stage pairs. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /scheduling/therapists:
+    get:
+      tags: [Scheduling]
+      operationId: listSchedulableTherapists
+      summary: List active therapists available within a UTC window (receptionist)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WindowStart'
+        - $ref: '#/components/parameters/WindowEnd'
+        - name: afterId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Paginated therapist labels. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /rooms:
+    get:
+      tags: [Scheduling]
+      operationId: listRooms
+      summary: List therapy rooms (receptionist, clinician, therapist)
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200': { description: Therapy room list. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Scheduling]
+      operationId: createRoom
+      summary: Create a therapy room (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              additionalProperties: false
+              properties:
+                code: { type: string }
+                name: { type: string }
+      responses:
+        '201': { description: Created room. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /availability:
+    get:
+      tags: [Scheduling]
+      operationId: listAvailability
+      summary: List room and therapist availability windows overlapping [start, end)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WindowStart'
+        - $ref: '#/components/parameters/WindowEnd'
+      responses:
+        '200': { description: Availability windows. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Scheduling]
+      operationId: addAvailability
+      summary: Add a non-overlapping room or therapist availability window (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startsAt, endsAt]
+              additionalProperties: false
+              properties:
+                roomId: { type: ['string', 'null'], format: uuid }
+                therapistId: { type: ['string', 'null'], format: uuid }
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
+      responses:
+        '201': { description: Created availability window. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /availability/{id}/change:
+    post:
+      tags: [Scheduling]
+      operationId: changeAvailability
+      summary: Adjust an availability window while keeping committed bookings covered (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startsAt, endsAt]
+              additionalProperties: false
+              properties:
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
+      responses:
+        '200': { description: Updated availability window. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /sessions:
+    get:
+      tags: [Scheduling]
+      operationId: listSessions
+      summary: List permitted therapy sessions in [start, end) with role-scoped observations
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WindowStart'
+        - $ref: '#/components/parameters/WindowEnd'
+      responses:
+        '200': { description: Permitted sessions (delivery observations omitted for reception). }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Scheduling]
+      operationId: bookSession
+      summary: Book a conflict-safe therapy session for an approved current stage (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patientId, planId, stageId, roomId, therapistId, startsAt, endsAt]
+              additionalProperties: false
+              properties:
+                patientId: { type: string, format: uuid }
+                planId: { type: string, format: uuid }
+                stageId: { type: string, format: uuid }
+                roomId: { type: string, format: uuid }
+                therapistId: { type: string, format: uuid }
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
+      responses:
+        '201': { description: Booked therapy session. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /sessions/{id}/reschedule:
+    post:
+      tags: [Scheduling]
+      operationId: rescheduleSession
+      summary: Atomically reschedule a booked session, preserving prior booking on conflict (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roomId, therapistId, startsAt, endsAt]
+              additionalProperties: false
+              properties:
+                roomId: { type: string, format: uuid }
+                therapistId: { type: string, format: uuid }
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
+      responses:
+        '200': { description: Rescheduled session. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /sessions/{id}/start:
+    post:
+      tags: [Scheduling]
+      operationId: startSession
+      summary: Start an assigned therapy session after verifying live clinical clearance (assigned therapist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Session transitioned to in_progress. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /sessions/{id}/complete:
+    post:
+      tags: [Scheduling]
+      operationId: completeSession
+      summary: Complete an in-progress therapy session with delivery observations (assigned therapist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [observations]
+              additionalProperties: false
+              properties:
+                observations: { type: string }
+      responses:
+        '200': { description: Completed immutable therapy session. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /sessions/{id}/cancel:
+    post:
+      tags: [Scheduling]
+      operationId: cancelSession
+      summary: Cancel a booked therapy session with mandatory reason (receptionist)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Cancelled therapy session. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /inventory/items:
+    get:
+      tags: [Inventory]
+      operationId: listBotanicalItems
+      summary: List botanical catalog items (dispensary)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: activeOnly
+          in: query
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Paginated botanical items. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Inventory]
+      operationId: createBotanicalItem
+      summary: Register a botanical catalog item measured in grams (dispensary)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, displayName]
+              additionalProperties: false
+              properties:
+                code: { type: string }
+                displayName: { type: string }
+      responses:
+        '201': { description: Created botanical item. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /inventory/items/{itemId}/deactivate:
+    post:
+      tags: [Inventory]
+      operationId: deactivateBotanicalItem
+      summary: Deactivate a botanical item while retaining historical references (dispensary)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Deactivated botanical item. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /inventory/batches:
+    get:
+      tags: [Inventory]
+      operationId: listStockBatches
+      summary: List stock batches with Asia/Colombo eligibility and summary totals (dispensary, report_reader)
+      description: Internal blockReason/actor metadata is redacted for report_reader-only callers.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: eligibleOnly
+          in: query
+          schema: { type: boolean }
+        - name: itemId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Paginated batches and clinic-date totals. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Inventory]
+      operationId: receiveStockBatch
+      summary: Receive a fixed-precision (0.001 g) botanical stock batch (dispensary)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [itemId, batchReference, receivedGrams]
+              additionalProperties: false
+              properties:
+                itemId: { type: string, format: uuid }
+                batchReference: { type: string }
+                receivedGrams: { type: string, pattern: '^\d+(\.\d{1,3})?$' }
+                expiresAt: { type: ['string', 'null'], format: date }
+      responses:
+        '201': { description: Received stock batch. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /inventory/batches/{batchId}/block:
+    post:
+      tags: [Inventory]
+      operationId: blockStockBatch
+      summary: Permanently block a stock batch from consumption with mandatory reason (dispensary)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - name: batchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Blocked stock batch. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /recipes:
+    get:
+      tags: [Recipes & Preparations]
+      operationId: listRecipes
+      summary: List flat botanical recipes (dispensary)
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200': { description: Flat recipes and ingredients. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Recipes & Preparations]
+      operationId: createRecipe
+      summary: Create a flat botanical recipe (dispensary; no nested recipes)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecipeRequest' }
+      responses:
+        '201': { description: Created flat recipe. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /recipes/{id}:
+    get:
+      tags: [Recipes & Preparations]
+      operationId: getRecipe
+      summary: Read one flat recipe (dispensary)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Flat recipe detail. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Recipes & Preparations]
+      operationId: updateRecipe
+      summary: Update a flat recipe version without altering saved preparation snapshots (dispensary)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecipeRequest' }
+      responses:
+        '200': { description: Updated flat recipe. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /preparations:
+    get:
+      tags: [Recipes & Preparations]
+      operationId: listPreparations
+      summary: List preparation records for a patient with optional session/status filters (dispensary)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: patientId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: sessionId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [prepared, consumed] }
+      responses:
+        '200': { description: Patient preparations with immutable snapshots and consumptions. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    post:
+      tags: [Recipes & Preparations]
+      operationId: savePreparation
+      summary: Save an immutable scaled preparation snapshot without deducting or reserving stock (dispensary)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patientId, sessionId, recipeId, targetYieldGrams]
+              additionalProperties: false
+              properties:
+                patientId: { type: string, format: uuid }
+                sessionId: { type: string, format: uuid }
+                recipeId: { type: string, format: uuid }
+                targetYieldGrams: { type: string, pattern: '^\d+(\.\d{1,3})?$' }
+      responses:
+        '201': { description: Saved immutable preparation snapshot (status prepared). }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /preparations/{id}:
+    get:
+      tags: [Recipes & Preparations]
+      operationId: getPreparation
+      summary: Read one preparation record (dispensary)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Preparation detail. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /preparations/{id}/confirm-consumption:
+    post:
+      tags: [Recipes & Preparations]
+      operationId: confirmConsumption
+      summary: Atomically confirm actual consumption across manually selected eligible batches (dispensary)
+      description: >-
+        Idempotent by operationId: an identical retry returns 200 with header
+        X-Idempotent-Replay: true and zero additional stock deduction.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operationId, allocations]
+              additionalProperties: false
+              properties:
+                operationId: { type: string, format: uuid }
+                allocations:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [batchId, quantityGrams]
+                    additionalProperties: false
+                    properties:
+                      batchId: { type: string, format: uuid }
+                      quantityGrams: { type: string, pattern: '^\d+(\.\d{1,3})?$' }
+      responses:
+        '200': { description: Consumed immutable preparation with recorded batch consumptions. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /reports/inventory/stock:
+    get:
+      tags: [Reports]
+      operationId: getInventoryStockReport
+      summary: Aggregated per-item and overall stock availability report (dispensary, report_reader)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: itemId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Clinic-date aggregated stock availability report. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reports/inventory/traceability/batches/{id}:
+    get:
+      tags: [Reports]
+      operationId: traceBatchUsage
+      summary: Trace confirmed consumptions from a stock batch to patients (dispensary, report_reader)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Cursor-paginated confirmed consumption rows. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /reports/inventory/traceability/patients/{id}:
+    get:
+      tags: [Reports]
+      operationId: tracePatientUsage
+      summary: Trace confirmed botanical batch consumptions for a patient (dispensary, report_reader)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Cursor-paginated confirmed consumption rows. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /invoices:
+    get:
+      tags: [Billing]
+      operationId: listPatientInvoices
+      summary: List invoices for a patient by UUID or patient code (billing, receptionist)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: patientId
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: after
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Paginated patient invoices. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    post:
+      tags: [Billing]
+      operationId: createInvoice
+      summary: Open a draft invoice for a patient (billing)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patientId]
+              additionalProperties: false
+              properties:
+                patientId: { type: string }
+      responses:
+        '201': { description: Created draft invoice. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /invoices/{id}:
+    get:
+      tags: [Billing]
+      operationId: getInvoice
+      summary: Read an invoice and its line items (billing, receptionist)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Invoice and line items. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /invoices/{id}/items:
+    post:
+      tags: [Billing]
+      operationId: addInvoiceItem
+      summary: Add an integer LKR minor-unit line item to a draft invoice (billing)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [description, quantity, unitPriceMinor]
+              additionalProperties: false
+              properties:
+                description: { type: string, maxLength: 500 }
+                quantity: { type: integer, minimum: 1 }
+                unitPriceMinor: { type: integer, minimum: 0 }
+      responses:
+        '201': { description: Added invoice line item. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /invoices/{id}/items/{itemId}:
+    delete:
+      tags: [Billing]
+      operationId: removeInvoiceItem
+      summary: Remove a line item from a draft invoice (billing)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: itemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Line item removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /invoices/{id}/issue:
+    post:
+      tags: [Billing]
+      operationId: issueInvoice
+      summary: Atomically issue and permanently freeze a non-empty draft invoice (billing)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Issued immutable invoice with frozen totalMinor. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /invoices/{id}/void:
+    post:
+      tags: [Billing]
+      operationId: voidInvoice
+      summary: Void a draft invoice permanently (billing)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '204': { description: Draft invoice voided. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /invoices/{id}/receipts:
+    get:
+      tags: [Billing]
+      operationId: listInvoiceReceipts
+      summary: List immutable payment receipts for an invoice (billing, receptionist)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Invoice receipt history. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Billing]
+      operationId: postInvoiceReceipt
+      summary: Record a cash or labelled direct-deposit receipt with operationId idempotency (billing)
+      description: >-
+        Returns 201 Created for a new receipt or 200 OK for an identical retry
+        with the same operationId. Prevents overpayment atomically.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operationId, amountMinor, paymentMethod]
+              additionalProperties: false
+              properties:
+                operationId: { type: string, format: uuid }
+                amountMinor: { type: integer, minimum: 1 }
+                paymentMethod: { type: string, enum: [cash, direct_deposit] }
+                label: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Existing receipt returned on idempotent retry. }
+        '201': { description: Newly recorded immutable receipt. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /invoices/{id}/balance:
+    get:
+      tags: [Billing]
+      operationId: getInvoiceBalance
+      summary: Read derived total, paid and outstanding minor units for an invoice (billing, receptionist)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200': { description: Derived invoice balance. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /reports/billing/outstanding:
+    get:
+      tags: [Reports]
+      operationId: getOutstandingBillingReport
+      summary: List issued invoices with remaining balances ordered by issue date (billing, report_reader)
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200': { description: Bounded outstanding aging report (up to 500 rows). }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
 components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-ayurflow_session
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    WindowStart:
+      name: start
+      in: query
+      required: true
+      schema: { type: string, format: date-time }
+    WindowEnd:
+      name: end
+      in: query
+      required: true
+      schema: { type: string, format: date-time }
+
+  responses:
+    BadRequest:
+      description: Malformed request body, headers, or query parameters.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing, expired, or invalid staff session or credentials.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Missing permission, invalid Origin/Fetch Metadata, or invalid CSRF token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource does not exist or is hidden by record-level access control.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: State transition, concurrency version, uniqueness, or policy conflict.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationFailed:
+      description: Request failed domain validation rules.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: Per-IP authentication rate limit exceeded.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unavailable:
+      description: Downstream database or service temporarily unavailable.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
   schemas:
     Status:
       type: object
       required: [status]
       properties:
-        status:
-          type: string
-          enum: [ok, ready]
+        status: { type: string, enum: [ok, ready] }
     Error:
       type: object
       required: [error]
@@ -52,7 +1648,94 @@ components:
           type: object
           required: [code, message]
           properties:
-            code:
-              type: string
-            message:
-              type: string
+            code: { type: string }
+            message: { type: string }
+    Session:
+      type: object
+      required: [staffId, roles, csrfToken, expiresAt]
+      properties:
+        staffId: { type: string, format: uuid }
+        roles: { type: array, items: { type: string } }
+        csrfToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+    StaffAccount:
+      type: object
+      required: [id, loginIdentifier, roles, active, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        loginIdentifier: { type: string }
+        roles: { type: array, items: { type: string } }
+        active: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    RoleDefinition:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+    PatientIdentity:
+      type: object
+      required: [type, value]
+      properties:
+        type: { type: string, enum: [NIC, PASSPORT] }
+        value: { type: string }
+    PatientRegistration:
+      type: object
+      required: [displayName, birthDate, gender]
+      additionalProperties: false
+      properties:
+        displayName: { type: string }
+        birthDate: { type: string, format: date }
+        gender: { type: string, enum: [MALE, FEMALE, OTHER, UNDISCLOSED] }
+        phone: { type: ['string', 'null'] }
+        address: { type: ['string', 'null'] }
+        postalCode: { type: ['string', 'null'] }
+        identity: { oneOf: [{ $ref: '#/components/schemas/PatientIdentity' }, { type: 'null' }] }
+    Patient:
+      type: object
+      required: [id, patientCode, displayName, version, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        patientCode: { type: string }
+        displayName: { type: string }
+        birthDate: { type: ['string', 'null'], format: date }
+        gender: { type: ['string', 'null'], enum: [MALE, FEMALE, OTHER, UNDISCLOSED, null] }
+        phone: { type: ['string', 'null'] }
+        address: { type: ['string', 'null'] }
+        postalCode: { type: ['string', 'null'] }
+        identity: { oneOf: [{ $ref: '#/components/schemas/PatientIdentity' }, { type: 'null' }] }
+        version: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    VersionRequest:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { type: integer, minimum: 1 }
+    PlanDecisionRequest:
+      type: object
+      required: [version, reason]
+      additionalProperties: false
+      properties:
+        version: { type: integer, minimum: 1 }
+        reason: { type: string }
+    RecipeRequest:
+      type: object
+      required: [code, displayName, baseYieldGrams, ingredients]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        displayName: { type: string }
+        baseYieldGrams: { type: string, pattern: '^\d+(\.\d{1,3})?$' }
+        version: { type: integer, minimum: 1 }
+        ingredients:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [itemId, quantityGrams]
+            additionalProperties: false
+            properties:
+              itemId: { type: string, format: uuid }
+              quantityGrams: { type: string, pattern: '^\d+(\.\d{1,3})?$' }

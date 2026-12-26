@@ -1,6 +1,14 @@
 # Template for the HTTPS pilot host. See docs/operations.md before deployment.
 # Caddy must join the application's Docker network to resolve service names.
 {$AYURFLOW_DOMAIN} {
+  header {
+    Strict-Transport-Security "max-age=63072000; includeSubDomains"
+    X-Frame-Options "DENY"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    -Server
+  }
   handle /api/v1/* {
     reverse_proxy backend:8080
   }

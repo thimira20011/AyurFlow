@@ -39,6 +39,7 @@ func TestRequireSession(t *testing.T) {
 		{name: "duplicate session cookies", method: "GET", cookie: sessionCookie + "=one; " + sessionCookie + "=two", want: 401},
 		{name: "read", method: "GET", cookie: sessionCookie + "=opaque", want: 204},
 		{name: "cross-site read", method: "GET", cookie: sessionCookie + "=opaque", fetchSite: "cross-site", want: 403},
+		{name: "same-site read", method: "GET", cookie: sessionCookie + "=opaque", fetchSite: "same-site", want: 403},
 		{name: "write missing origin", method: "POST", cookie: sessionCookie + "=opaque", csrf: "expected-csrf", want: 403},
 		{name: "suffix origin", method: "PATCH", origin: "https://clinic.example.evil", cookie: sessionCookie + "=opaque", csrf: "expected-csrf", want: 403},
 		{name: "null origin", method: "DELETE", origin: "null", cookie: sessionCookie + "=opaque", csrf: "expected-csrf", want: 403},

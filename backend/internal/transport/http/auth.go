@@ -2,7 +2,10 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -36,6 +39,7 @@ type AuthRoutes struct {
 }
 
 func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
+	limiter := newLoginRateLimiter()
 	group := api.Group("/auth")
 	group.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	group.POST("/login", func(c *gin.Context) {
@@ -43,16 +47,19 @@ func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
 			c.JSON(http.StatusForbidden, failure("forbidden", "Request origin is not allowed."))
 			return
 		}
-		var input struct {
-			LoginIdentifier string `json:"loginIdentifier" binding:"required"`
-			Password        string `json:"password" binding:"required"`
+		if !limiter.allow(c.ClientIP()) {
+			c.JSON(http.StatusTooManyRequests, failure("too_many_requests", "Too many login attempts. Please wait and retry."))
+			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-		if err := c.ShouldBindJSON(&input); err != nil {
+		var input struct {
+			LoginIdentifier string `json:"loginIdentifier"`
+			Password        string `json:"password"`
+		}
+		if !decodeStrictJSON(c, &input, 4096) || input.LoginIdentifier == "" || input.Password == "" {
 			c.JSON(http.StatusBadRequest, failure("bad_request", "Invalid login request."))
 			return
 		}
-		previousToken, _ := c.Cookie(sessionCookie)
+		previousToken, _ := singleSessionCookie(c)
 		session, token, err := routes.Service.Login(
 			c.Request.Context(), input.LoginIdentifier, input.Password, previousToken,
 		)
@@ -68,12 +75,12 @@ func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
 		c.JSON(http.StatusOK, session)
 	})
 	group.GET("/session", func(c *gin.Context) {
-		if c.GetHeader("Sec-Fetch-Site") == "cross-site" {
+		if isForeignFetchSite(c) {
 			c.JSON(http.StatusForbidden, failure("forbidden", "Cross-site requests are not allowed."))
 			return
 		}
-		token, err := c.Cookie(sessionCookie)
-		if err != nil {
+		token, ok := singleSessionCookie(c)
+		if !ok {
 			c.JSON(http.StatusUnauthorized, failure("unauthenticated", "Sign in is required."))
 			return
 		}
@@ -94,8 +101,8 @@ func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
 			c.JSON(http.StatusForbidden, failure("forbidden", "Request origin is not allowed."))
 			return
 		}
-		token, err := c.Cookie(sessionCookie)
-		if err != nil {
+		token, ok := singleSessionCookie(c)
+		if !ok {
 			c.JSON(http.StatusUnauthorized, failure("unauthenticated", "Sign in is required."))
 			return
 		}
@@ -104,7 +111,7 @@ func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
 			c.JSON(http.StatusForbidden, failure("csrf_failed", "CSRF token is required."))
 			return
 		}
-		err = routes.Service.Logout(c.Request.Context(), token, csrf)
+		err := routes.Service.Logout(c.Request.Context(), token, csrf)
 		if errors.Is(err, auth.ErrCSRF) {
 			c.JSON(http.StatusForbidden, failure("csrf_failed", "Refresh your session and retry."))
 			return
@@ -128,16 +135,51 @@ func sameOrigin(c *gin.Context, allowed string) bool {
 	return origin != "" && origin == allowed && !strings.ContainsAny(origin, "\r\n")
 }
 
+func isForeignFetchSite(c *gin.Context) bool {
+	site := strings.ToLower(strings.TrimSpace(c.GetHeader("Sec-Fetch-Site")))
+	return site == "cross-site" || site == "same-site"
+}
+
+func singleSessionCookie(c *gin.Context) (string, bool) {
+	var token string
+	count := 0
+	for _, cookie := range c.Request.Cookies() {
+		if cookie.Name == sessionCookie {
+			count++
+			token = cookie.Value
+		}
+	}
+	if count != 1 || token == "" {
+		return "", false
+	}
+	return token, true
+}
+
+func decodeStrictJSON(c *gin.Context, target any, maxBytes int64) bool {
+	mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return false
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return false
+	}
+	var trailing any
+	return errors.Is(decoder.Decode(&trailing), io.EOF)
+}
+
 func setSessionCookie(c *gin.Context, token string) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", Secure: true,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
 func clearSessionCookie(c *gin.Context) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: sessionCookie, Path: "/", MaxAge: -1, Secure: true,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }

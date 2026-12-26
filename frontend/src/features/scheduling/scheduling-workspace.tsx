@@ -30,8 +30,15 @@ function clinicInput(instant: string) {
   return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
 }
 
+function formatTime(instant: string) {
+  const parsed = new Date(instant);
+  return Number.isNaN(parsed.getTime()) ? "Invalid time" : timeFormat.format(parsed);
+}
+
 function toUTC(value: string) {
-  const parsed = new Date(`${value}:00+05:30`);
+  const trimmed = value.trim();
+  const suffix = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed) ? ":00+05:30" : "+05:30";
+  const parsed = new Date(`${trimmed}${suffix}`);
   return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
 }
 
@@ -92,8 +99,9 @@ export default function SchedulingWorkspace() {
   const [patientError, setPatientError] = useState("");
   const [patientPickerVersion, setPatientPickerVersion] = useState(0);
   const [editing, setEditing] = useState<Session | null>(null);
+  const [completingSession, setCompletingSession] = useState<Session | null>(null);
   const [observations, setObservations] = useState("");
-  const [cancelReason, setCancelReason] = useState("");
+  const [cancelReasons, setCancelReasons] = useState<Record<string, string>>({});
   const [invalidBookingWindow, setInvalidBookingWindow] = useState(false);
   const [invalidAvailabilityWindow, setInvalidAvailabilityWindow] = useState(false);
   const [lookupRevision, setLookupRevision] = useState(0);
@@ -187,7 +195,11 @@ export default function SchedulingWorkspace() {
 
   function submitRoom(event: FormEvent) {
     event.preventDefault();
-    void perform(() => createRoom(roomCode, roomName), "Room added.");
+    void (async () => {
+      if (await perform(() => createRoom(roomCode, roomName), "Room added.")) {
+        setRoomCode(""); setRoomName("");
+      }
+    })();
   }
 
   function submitAvailability(event: FormEvent<HTMLFormElement>) {
@@ -206,8 +218,12 @@ export default function SchedulingWorkspace() {
         }
       })();
     } else {
-      void perform(() => addAvailability({ roomId: resourceType === "room" ? resourceID : null,
-        therapistId: resourceType === "therapist" ? resourceID : null, ...window }), "Availability recorded.");
+      void (async () => {
+        if (await perform(() => addAvailability({ roomId: resourceType === "room" ? resourceID : null,
+          therapistId: resourceType === "therapist" ? resourceID : null, ...window }), "Availability recorded.")) {
+          setAvailableStart(""); setAvailableEnd("");
+        }
+      })();
     }
   }
 
@@ -245,17 +261,17 @@ export default function SchedulingWorkspace() {
 
   return <div className={styles.page}>
     <header className={styles.heading}>
-      <div><p className={styles.kicker}>ROOMS & THERAPY</p><h1>{receptionist ? "A considered schedule." : "Your assigned sessions."}</h1>
-        <p>{receptionist ? "Book only within recorded room and therapist availability. Clinical clearance is rechecked at session start." : "Review your assigned sessions and record delivery after clinical clearance."}</p></div>
+      <div><p className={styles.kicker}>ROOMS & THERAPY</p><h1>{receptionist ? "A considered schedule." : therapist ? "Your assigned sessions." : "Assigned patient sessions."}</h1>
+        <p>{receptionist ? "Book only within recorded room and therapist availability. Clinical clearance is rechecked at session start." : therapist ? "Review your assigned sessions and record delivery after clinical clearance." : "Review therapy sessions and delivery observations for your assigned patients."}</p></div>
       {receptionist && <Link className={styles.linkButton} href="/patients">Find a patient</Link>}
     </header>
     <div className={styles.toolbar}><label htmlFor="schedule-date">Clinic date</label><input ref={dateInput} id="schedule-date" type="date" value={date} onChange={event => chooseDate(event.target.value)} disabled={busy} />
       <button type="button" onClick={() => void load()} disabled={busy || loading}>Refresh schedule</button><span>Asia/Colombo</span></div>
     {notice && <Notice tone={noticeError ? "error" : "success"}>{notice}</Notice>}
     <div className={styles.columns}>
-      <section className={styles.panel} aria-labelledby="sessions-title" aria-busy={loading}><div className={styles.panelHead}><h2 id="sessions-title">{receptionist ? "Booked sessions" : "My sessions"}</h2><span>{ready ? `${sessions.length} shown` : loading ? "Loading…" : "Not refreshed"}</span></div>
+      <section className={styles.panel} aria-labelledby="sessions-title" aria-busy={loading}><div className={styles.panelHead}><h2 id="sessions-title">{receptionist ? "Booked sessions" : therapist ? "My sessions" : "Patient sessions"}</h2><span>{ready ? `${sessions.length} shown` : loading ? "Loading…" : "Not refreshed"}</span></div>
         {!ready || sessions.length === 0 ? <ScheduleState kind={loading ? "loading" : loadError ? "error" : "empty"} message={loadError} unconfirmed={unconfirmed} busy={busy} onRetry={() => void load()} onChooseDate={() => dateInput.current?.focus()} /> : <ul className={styles.sessionList}>{sessions.map(item =>
-          <li key={item.id}><div className={styles.sessionTop}><strong>{timeFormat.format(new Date(item.startsAt))} – {timeFormat.format(new Date(item.endsAt))}</strong><StatusBadge tone={item.status === "completed" ? "positive" : item.status === "cancelled" ? "negative" : "neutral"}>{sessionLabels[item.status]}</StatusBadge></div>
+          <li key={item.id}><div className={styles.sessionTop}><strong>{formatTime(item.startsAt)} – {formatTime(item.endsAt)}</strong><StatusBadge tone={item.status === "completed" ? "positive" : item.status === "cancelled" ? "negative" : "neutral"}>{sessionLabels[item.status]}</StatusBadge></div>
             <p>Patient {item.patientId}</p><p>Room {rooms.find(room => room.id === item.roomId)?.name ?? item.roomId}</p>
             {receptionist && <p>Therapist account {therapistOptions.items.find(account => account.id === item.therapistId)?.label ?? item.therapistId}</p>}
             {item.observations && <p className={styles.observation}>Delivery observation: {item.observations}</p>}
@@ -263,16 +279,16 @@ export default function SchedulingWorkspace() {
             <div className={styles.actions}>
               {receptionist && item.status === "booked" && <button type="button" disabled={busy} onClick={() => { setInvalidBookingWindow(false); setSelectedPatient(null); setPatientError(""); setEditing(item); setBooking({ patientId: item.patientId, planId: item.planId, stageId: item.stageId, roomId: item.roomId, therapistId: item.therapistId, startsAt: clinicInput(item.startsAt), endsAt: clinicInput(item.endsAt) }); }}>Reschedule</button>}
               {therapist && item.status === "booked" && <button type="button" disabled={busy} onClick={() => void perform(() => startSession(item.id), "Session started.")}>Start session</button>}
-              {therapist && item.status === "in_progress" && <button type="button" disabled={busy} onClick={() => { setEditing(item); setObservations(""); }}>Record completion</button>}
+              {therapist && item.status === "in_progress" && <button type="button" disabled={busy} onClick={() => { setCompletingSession(item); setObservations(""); }}>Record completion</button>}
             </div>
-            {receptionist && item.status === "booked" && <form className={styles.inlineForm} onSubmit={event => { event.preventDefault(); void perform(() => cancelSession(item.id, cancelReason), "Booking cancelled."); }}><label htmlFor={`cancel-${item.id}`}>Cancellation reason</label><input id={`cancel-${item.id}`} value={cancelReason} onChange={event => setCancelReason(event.target.value)} required maxLength={1000} /><button disabled={busy}>Cancel booking</button></form>}
-            {therapist && editing?.id === item.id && item.status === "in_progress" && <form className={styles.inlineForm} onSubmit={event => { event.preventDefault(); void (async () => { if (await perform(() => completeSession(item.id, observations), "Delivery recorded.")) setEditing(null); })(); }}><label htmlFor={`observations-${item.id}`}>Delivery observations</label><textarea id={`observations-${item.id}`} value={observations} onChange={event => setObservations(event.target.value)} required maxLength={8000} rows={3} /><button disabled={busy}>Complete session</button></form>}
+            {receptionist && item.status === "booked" && <form className={styles.inlineForm} onSubmit={event => { event.preventDefault(); const reasonText = cancelReasons[item.id] ?? ""; void (async () => { if (await perform(() => cancelSession(item.id, reasonText), "Booking cancelled.")) { setCancelReasons(prev => { const next = { ...prev }; delete next[item.id]; return next; }); } })(); }}><label htmlFor={`cancel-${item.id}`}>Cancellation reason</label><input id={`cancel-${item.id}`} value={cancelReasons[item.id] ?? ""} onChange={event => setCancelReasons(prev => ({ ...prev, [item.id]: event.target.value }))} required maxLength={1000} /><button disabled={busy}>Cancel booking</button></form>}
+            {therapist && completingSession?.id === item.id && item.status === "in_progress" && <form className={styles.inlineForm} onSubmit={event => { event.preventDefault(); void (async () => { if (await perform(() => completeSession(item.id, observations), "Delivery recorded.")) { setCompletingSession(null); setObservations(""); } })(); }}><label htmlFor={`observations-${item.id}`}>Delivery observations</label><textarea id={`observations-${item.id}`} value={observations} onChange={event => setObservations(event.target.value)} required maxLength={8000} rows={3} /><button disabled={busy}>Complete session</button></form>}
           </li>)}</ul>}
       </section>
       <aside className={styles.side}>
         <section className={styles.panel} aria-labelledby="availability-title"><h2 id="availability-title">Availability</h2>
           <p>Recorded windows for the selected clinic date. A booking needs both room and therapist coverage.</p>
-          {!ready ? <p>{loading ? "Checking availability…" : "Availability is unavailable until this date is refreshed."}</p> : availability.length ? <ul className={styles.simpleList}>{availability.map(item => <li key={item.id}><strong>{item.roomId ? rooms.find(room => room.id === item.roomId)?.name ?? "Room" : "Therapist account"}</strong><span>{item.therapistId ? therapistOptions.items.find(account => account.id === item.therapistId)?.label ?? item.therapistId : item.roomId}</span><span>{timeFormat.format(new Date(item.startsAt))} – {timeFormat.format(new Date(item.endsAt))}</span>{receptionist && <button type="button" disabled={busy} onClick={() => { setInvalidAvailabilityWindow(false); setEditingAvailability(item); setResourceType(item.roomId ? "room" : "therapist"); setResourceID(item.roomId ?? item.therapistId ?? ""); setAvailableStart(clinicInput(item.startsAt)); setAvailableEnd(clinicInput(item.endsAt)); }}>Change window</button>}</li>)}</ul> : <p>No availability windows are recorded.</p>}
+          {!ready ? <p>{loading ? "Checking availability…" : "Availability is unavailable until this date is refreshed."}</p> : availability.length ? <ul className={styles.simpleList}>{availability.map(item => <li key={item.id}><strong>{item.roomId ? rooms.find(room => room.id === item.roomId)?.name ?? "Room" : "Therapist account"}</strong><span>{item.therapistId ? therapistOptions.items.find(account => account.id === item.therapistId)?.label ?? item.therapistId : item.roomId}</span><span>{formatTime(item.startsAt)} – {formatTime(item.endsAt)}</span>{receptionist && <button type="button" disabled={busy} onClick={() => { setInvalidAvailabilityWindow(false); setEditingAvailability(item); setResourceType(item.roomId ? "room" : "therapist"); setResourceID(item.roomId ?? item.therapistId ?? ""); setAvailableStart(clinicInput(item.startsAt)); setAvailableEnd(clinicInput(item.endsAt)); }}>Change window</button>}</li>)}</ul> : <p>No availability windows are recorded.</p>}
         </section>
         {receptionist && <><section className={styles.panel} aria-labelledby="booking-title"><h2 id="booking-title">{editing?.status === "booked" ? "Reschedule session" : "Book a session"}</h2><p>Choose the patient&apos;s eligible current stage and a therapist account. Availability and clearance are checked again when booking.</p>
           <form className={styles.form} onSubmit={submitBooking}>

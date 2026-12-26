@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { StaffDialog } from "@/components/staff-dialog";
 import { Field } from "@/components/staff-field";
 import { StateMessage, StatusBadge } from "@/components/staff-feedback";
+import { useStaffSession } from "@/features/administration/session";
 import styles from "./billing-workspace.module.css";
 import { parseLKRMinor, toLKRInput } from "./money";
 import { formatLKR, formatClinicDateTime } from "@/lib/format";
@@ -17,7 +19,6 @@ import {
   PostReceiptRequest,
 } from "./types";
 import {
-  getBillingSession,
   createInvoice,
   getInvoice,
   listInvoicesForPatient,
@@ -120,14 +121,25 @@ type Access = "checking" | "ready" | "preview" | "signin" | "forbidden" | "unava
 // BillingWorkspace component
 // ---------------------------------------------------------------------------
 export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
-  const [access, setAccess] = useState<Access>(preview ? "preview" : "checking");
+  const { session, loading: sessionLoading, error: sessionError } = useStaffSession();
+  const hasBillingRole = Boolean(session?.roles.includes("billing"));
+  const hasReportRole = Boolean(session?.roles.includes("billing") || session?.roles.includes("report_reader"));
+  const access: Access = preview
+    ? "preview"
+    : sessionLoading
+      ? "checking"
+      : !session
+        ? (sessionError ? "unavailable" : "signin")
+        : (hasBillingRole || hasReportRole)
+          ? "ready"
+          : "forbidden";
+  const canWrite = preview || hasBillingRole;
+  const canReadInvoices = preview || hasBillingRole;
+  const canReadReport = preview || hasReportRole;
 
   // Live data state (populated from API when access === "ready")
   const [invoices, setInvoices] = useState<Invoice[]>(preview ? DEMO_INVOICES : []);
   const [receiptHistory, setReceiptHistory] = useState<Record<string, Receipt[]>>({});
-  const [canWrite, setCanWrite] = useState(preview);
-  const [canReadInvoices, setCanReadInvoices] = useState(preview);
-  const [canReadReport, setCanReadReport] = useState(preview);
   const [report, setReport] = useState<OutstandingReport | null>(null);
   const [patientIdQuery, setPatientIdQuery] = useState("");
   const [loadingInvoices, setLoadingInvoices] = useState(false);
@@ -137,9 +149,11 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [confirmingVoid, setConfirmingVoid] = useState(false);
 
   // Tab state
   const [activeTab, setActiveTab] = useState<"invoices" | "receipts" | "report">("invoices");
+  const effectiveTab = !canReadInvoices && canReadReport ? "report" : activeTab;
 
   // Modals
   const [isNewInvoiceOpen, setIsNewInvoiceOpen] = useState(false);
@@ -176,46 +190,47 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
 
   const [asOfTimestamp] = useState(() => Date.now());
   const liveRef = useRef(true);
+  const autoLoadedReport = useRef(false);
   const invoiceListRequest = useRef(0);
   const invoiceDetailRequest = useRef(0);
 
-  // ---------------------------------------------------------------------------
-  // Session check on mount
-  // ---------------------------------------------------------------------------
   useEffect(() => {
-    if (preview) return;
     liveRef.current = true;
-    getBillingSession().then(
-      (session) => {
-        if (!liveRef.current) return;
-        const billing = session.roles.includes("billing");
-        const invoiceAccess = billing || session.roles.includes("receptionist");
-        setCanWrite(billing);
-        setCanReadInvoices(invoiceAccess);
-        setCanReadReport(billing || session.roles.includes("report_reader"));
-        if (!invoiceAccess) {
-          setActiveTab("report");
-          setLoadingReport(true);
-          void getOutstandingReport().then(
-            (result) => { if (liveRef.current) setReport(result); },
-            (error: unknown) => { if (liveRef.current) setActionError(billingErrorText(error, "report")); }
-          ).finally(() => { if (liveRef.current) setLoadingReport(false); });
-        }
-        setAccess("ready");
-      },
-      (error: unknown) => {
-        if (!liveRef.current) return;
-        if (error instanceof APIRequestError && error.status === 401) setAccess("signin");
-        else if (error instanceof APIRequestError && error.status === 403) setAccess("forbidden");
-        else setAccess("unavailable");
-      }
-    );
     return () => { liveRef.current = false; };
-  }, [preview]);
+  }, []);
+
+  // Report-only accounts land directly on the Outstanding Aging Report.
+  useEffect(() => {
+    if (preview || access !== "ready" || canReadInvoices || !canReadReport || autoLoadedReport.current) return;
+    autoLoadedReport.current = true;
+    setLoadingReport(true);
+    void getOutstandingReport().then(
+      (result) => { if (liveRef.current) setReport(result); },
+      (error: unknown) => { if (liveRef.current) setActionError(billingErrorText(error, "report")); }
+    ).finally(() => { if (liveRef.current) setLoadingReport(false); });
+  }, [preview, access, canReadInvoices, canReadReport]);
 
   // ---------------------------------------------------------------------------
   // Load invoices for a patient (live mode)
   // ---------------------------------------------------------------------------
+  const loadMissingReceiptHistories = useCallback(async (targetInvoices: Invoice[]) => {
+    if (access !== "ready" || targetInvoices.length === 0) return;
+    const histories: Record<string, Receipt[]> = {};
+    let historyUnavailable = false;
+    for (let i = 0; i < targetInvoices.length && liveRef.current; i += 4) {
+      await Promise.all(targetInvoices.slice(i, i + 4).map(async ({ id }) => {
+        try {
+          histories[id] = (await listReceipts(id)).items ?? [];
+        } catch {
+          historyUnavailable = true;
+        }
+      }));
+    }
+    if (!liveRef.current) return;
+    setReceiptHistory(prev => ({ ...prev, ...histories }));
+    if (historyUnavailable) setActionError("Some balances could not be loaded. Open the invoice to try again.");
+  }, [access]);
+
   const fetchInvoicesForPatient = useCallback(async (patientId: string) => {
     if (!patientId.trim() || access !== "ready") return;
     const request = ++invoiceListRequest.current;
@@ -228,14 +243,17 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
       const issued = items.filter(invoice => invoice.status === "issued");
       const histories: Record<string, Receipt[]> = {};
       let historyUnavailable = false;
-      for (let i = 0; i < issued.length && isCurrent(); i += 4) {
-        await Promise.all(issued.slice(i, i + 4).map(async ({ id }) => {
-          try {
-            histories[id] = (await listReceipts(id)).items ?? [];
-          } catch {
-            historyUnavailable = true;
-          }
-        }));
+      // Eagerly fetch receipt histories for small result sets; larger histories load on demand.
+      if (issued.length <= 5) {
+        for (let i = 0; i < issued.length && isCurrent(); i += 4) {
+          await Promise.all(issued.slice(i, i + 4).map(async ({ id }) => {
+            try {
+              histories[id] = (await listReceipts(id)).items ?? [];
+            } catch {
+              historyUnavailable = true;
+            }
+          }));
+        }
       }
       if (!isCurrent()) return;
       setInvoices(items);
@@ -274,6 +292,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
     const isCurrent = () => liveRef.current && request === invoiceDetailRequest.current;
     setSelectedInvoice(inv);
     setDetailError(null);
+    setConfirmingVoid(false);
     setItemDesc("");
     setItemQty(1);
     setItemPriceRupees("2500.00");
@@ -288,6 +307,15 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
         setSelectedInvoice(fresh);
         setReceiptHistory(prev => ({ ...prev, [fresh.id]: recs }));
         setInvoices(prev => prev.map(i => i.id === fresh.id ? fresh : i));
+        const pending = pendingReceipts.current[fresh.id];
+        if (pending) {
+          const paid = recs.reduce((sum, r) => sum + r.amountMinor, 0);
+          const outstanding = (fresh.totalMinor ?? 0) - paid;
+          if (recs.some(r => r.operationId === pending.operationId) || outstanding <= 0) {
+            delete pendingReceipts.current[fresh.id];
+            setUncertainInvoices(prev => prev.filter(id => id !== fresh.id));
+          }
+        }
       }
     } catch (error) {
       if (isCurrent()) setDetailError(billingErrorText(error, "read"));
@@ -300,6 +328,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
     if (submittingItem) return;
     invoiceDetailRequest.current++;
     setSelectedInvoice(null);
+    setConfirmingVoid(false);
     setLoadingDetail(false);
     setDetailError(null);
   }
@@ -491,6 +520,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
       const voidedInv: Invoice = { ...inv, status: "void", updatedAt: new Date().toISOString() };
       setInvoices((prev) => prev.map((i) => (i.id === voidedInv.id ? voidedInv : i)));
       if (selectedInvoice?.id === voidedInv.id) setSelectedInvoice(voidedInv);
+      setConfirmingVoid(false);
       setActionSuccess(`Invoice ${inv.id} voided.`);
       return;
     }
@@ -503,12 +533,20 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
       const voidedInv: Invoice = { ...inv, status: "void", updatedAt: new Date().toISOString() };
       setInvoices((prev) => prev.map((i) => (i.id === voidedInv.id ? voidedInv : i)));
       if (selectedInvoice?.id === voidedInv.id) setSelectedInvoice(voidedInv);
+      setConfirmingVoid(false);
       setActionSuccess(`Invoice ${inv.id} voided.`);
     } catch (error) {
       if (liveRef.current) setDetailError(billingErrorText(error, "void"));
     } finally {
       if (liveRef.current) setSubmittingItem(false);
     }
+  }
+
+  function dismissReceiptModal() {
+    if (submittingReceipt) return;
+    const inv = receiptInvoice;
+    setIsReceiptModalOpen(false);
+    if (inv) setSelectedInvoice(inv);
   }
 
   // ---------------------------------------------------------------------------
@@ -598,11 +636,33 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
       void openInvoiceDetail(receiptInvoice);
     } catch (error) {
       if (!liveRef.current) return;
-      // A known rejection of the first request allows edits. After an unknown
-      // outcome, preserve the original request until its result is reconciled.
+      // A known rejection of the first request allows edits. On a retry that
+      // receives a definitive 409/422, reconcile against server receipts so the
+      // operator is never trapped in a deadlocked retry modal.
       if (!retryReceipt && error instanceof APIRequestError && [400, 401, 403, 404, 409, 422].includes(error.status)) {
         delete pendingReceipts.current[invoiceId];
         setReceiptError(billingErrorText(error, "receipt"));
+      } else if (retryReceipt && error instanceof APIRequestError && [409, 422].includes(error.status)) {
+        try {
+          const recs = (await listReceipts(invoiceId)).items ?? [];
+          if (!liveRef.current) return;
+          setReceiptHistory(prev => ({ ...prev, [invoiceId]: recs }));
+          const matched = recs.find(r => r.operationId === intent.operationId);
+          delete pendingReceipts.current[invoiceId];
+          setUncertainInvoices(prev => prev.filter(id => id !== invoiceId));
+          if (matched) {
+            setIsReceiptModalOpen(false);
+            setReport(null);
+            setActionSuccess(`Receipt already confirmed for ${formatLKR(matched.amountMinor)}.`);
+            void openInvoiceDetail(receiptInvoice);
+          } else {
+            setReceiptError(`${billingErrorText(error, "receipt")} The invoice balance has been refreshed.`);
+          }
+        } catch {
+          if (liveRef.current) {
+            setReceiptError("Receipt could not be reconciled. Refresh the invoice before posting another payment.");
+          }
+        }
       } else {
         setUncertainInvoices(prev => prev.includes(invoiceId) ? prev : [...prev, invoiceId]);
         setReceiptError("Receipt not confirmed. Retry this same payment before starting another.");
@@ -653,7 +713,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
       <div className={styles.workspace}>
         <div style={{ padding: "3rem", textAlign: "center" }}>
           <p style={{ marginBottom: "1rem", color: "var(--bill-muted)" }}>Your session has ended. Sign in to continue.</p>
-          <a href="/sign-in" className={styles.primaryBtn}>Sign in</a>
+          <Link href="/sign-in" className={styles.primaryBtn}>Sign in</Link>
         </div>
       </div>
     );
@@ -714,7 +774,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
 
       {/* Header */}
       <div className={styles.headerArea}>
-        <div className={styles.kicker}>MOD-04 · Invoicing &amp; Revenue Management</div>
+        <div className={styles.kicker}>Invoicing &amp; Revenue Management</div>
         <div className={styles.headingRow}>
           <div>
             <h1 className={styles.title}>Patient Billing &amp; Collections</h1>
@@ -771,17 +831,21 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
 
       {/* Tabs */}
       <div className={styles.tabsRow}>
-        {canReadInvoices && <><button type="button" aria-pressed={activeTab === "invoices"} className={`${styles.tabButton} ${activeTab === "invoices" ? styles.tabButtonActive : ""}`} onClick={() => setActiveTab("invoices")}>
-          📄 Invoices &amp; Drafts ({invoices.length})
+        {canReadInvoices && <><button type="button" aria-pressed={effectiveTab === "invoices"} className={`${styles.tabButton} ${effectiveTab === "invoices" ? styles.tabButtonActive : ""}`} onClick={() => setActiveTab("invoices")}>
+          <span aria-hidden="true">📄 </span>Invoices &amp; Drafts ({invoices.length})
         </button>
-        <button type="button" aria-pressed={activeTab === "receipts"} className={`${styles.tabButton} ${activeTab === "receipts" ? styles.tabButtonActive : ""}`} onClick={() => setActiveTab("receipts")}>
-          💳 Receipts &amp; Payments ({receipts.length})
+        <button type="button" aria-pressed={effectiveTab === "receipts"} className={`${styles.tabButton} ${effectiveTab === "receipts" ? styles.tabButtonActive : ""}`} onClick={() => {
+          setActiveTab("receipts");
+          const missing = issuedInvoices.filter(inv => !(inv.id in receiptHistory));
+          if (missing.length > 0) void loadMissingReceiptHistories(missing);
+        }}>
+          <span aria-hidden="true">💳 </span>Receipts &amp; Payments ({receipts.length})
         </button>
         </>}
         {canReadReport && <button
           type="button"
-          aria-pressed={activeTab === "report"}
-          className={`${styles.tabButton} ${activeTab === "report" ? styles.tabButtonActive : ""}`}
+          aria-pressed={effectiveTab === "report"}
+          className={`${styles.tabButton} ${effectiveTab === "report" ? styles.tabButtonActive : ""}`}
           onClick={() => {
             setActiveTab("report");
             if (access === "ready" && !loadingReport) {
@@ -789,12 +853,12 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
             }
           }}
         >
-          📊 Outstanding Aging Report
+          <span aria-hidden="true">📊 </span>Outstanding Aging Report
         </button>}
       </div>
 
       {/* TAB 1: Invoices */}
-      {activeTab === "invoices" && canReadInvoices && (
+      {effectiveTab === "invoices" && canReadInvoices && (
         <div>
           <div className={styles.actionBar}>
             <div className={styles.searchGroup}>
@@ -820,13 +884,13 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
             <table className={styles.table}>
               <thead>
                 <tr>
-                  <th>Invoice ID</th>
-                  <th>Patient ID</th>
-                  <th>Status</th>
-                  <th>Created</th>
-                  <th>Total</th>
-                  <th>Outstanding</th>
-                  <th style={{ textAlign: "right" }}>Actions</th>
+                  <th scope="col">Invoice ID</th>
+                  <th scope="col">Patient ID</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">Outstanding</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -856,8 +920,8 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                         </td>
                         <td>
                           {inv.status === "issued"
-                            ? !bal ? "Unavailable" : bal.outstanding === 0
-                              ? <span style={{ color: "var(--bill-accent)", fontWeight: 600 }}>✓ Settled</span>
+                            ? !bal ? "Open to view" : bal.outstanding === 0
+                              ? <span style={{ color: "var(--bill-accent)", fontWeight: 600 }}><span aria-hidden="true">✓ </span>Settled</span>
                               : <span style={{ color: "var(--bill-gold)", fontWeight: 700 }} className={styles.moneyDisplay}>{formatLKR(bal.outstanding)}</span>
                             : "—"}
                         </td>
@@ -879,17 +943,17 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
       )}
 
       {/* TAB 2: Receipts */}
-      {activeTab === "receipts" && canReadInvoices && (
+      {effectiveTab === "receipts" && canReadInvoices && (
         <div className={`${styles.tableWrap} keyboard-scroll`} role="region" aria-label="Receipt results" tabIndex={0}>
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>Receipt ID</th>
-                <th>Invoice ID</th>
-                <th>Method</th>
-                <th>Amount Paid</th>
-                <th>Reference Label</th>
-                <th>Date / Time</th>
+                <th scope="col">Receipt ID</th>
+                <th scope="col">Invoice ID</th>
+                <th scope="col">Method</th>
+                <th scope="col">Amount Paid</th>
+                <th scope="col">Reference Label</th>
+                <th scope="col">Date / Time</th>
               </tr>
             </thead>
             <tbody>
@@ -913,7 +977,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
       )}
 
       {/* TAB 3: Outstanding Aging Report */}
-      {activeTab === "report" && canReadReport && (
+      {effectiveTab === "report" && canReadReport && (
         <div>
           <div style={{ marginBottom: "1.25rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span style={{ color: "var(--bill-muted)", fontSize: "0.92rem" }}>
@@ -921,7 +985,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
             </span>
             {access === "ready" && (
               <button className={styles.secondaryBtn} onClick={() => { setReport(null); void fetchOutstandingReport(); }} disabled={loadingReport}>
-                {loadingReport ? "Loading…" : "↻ Refresh"}
+                {loadingReport ? "Loading…" : <><span aria-hidden="true">↻ </span>Refresh</>}
               </button>
             )}
           </div>
@@ -938,13 +1002,13 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                 <table className={styles.table}>
                   <thead>
                     <tr>
-                      <th>Invoice ID</th>
-                      <th>Patient ID</th>
-                      <th>Issued Date</th>
-                      <th>Total Due</th>
-                      <th>Amount Paid</th>
-                      <th>Outstanding Balance</th>
-                      <th>Aging (Days)</th>
+                      <th scope="col">Invoice ID</th>
+                      <th scope="col">Patient ID</th>
+                      <th scope="col">Issued Date</th>
+                      <th scope="col">Total Due</th>
+                      <th scope="col">Amount Paid</th>
+                      <th scope="col">Outstanding Balance</th>
+                      <th scope="col">Aging (Days)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -979,13 +1043,13 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
               <table className={styles.table}>
                 <thead>
                   <tr>
-                    <th>Invoice ID</th>
-                    <th>Patient ID</th>
-                    <th>Issued Date</th>
-                    <th>Total Due</th>
-                    <th>Amount Paid</th>
-                    <th>Outstanding Balance</th>
-                    <th>Aging (Days)</th>
+                    <th scope="col">Invoice ID</th>
+                    <th scope="col">Patient ID</th>
+                    <th scope="col">Issued Date</th>
+                    <th scope="col">Total Due</th>
+                    <th scope="col">Amount Paid</th>
+                    <th scope="col">Outstanding Balance</th>
+                    <th scope="col">Aging (Days)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1076,7 +1140,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                 <div>
                   <div style={{ fontSize: "0.78rem", color: "var(--bill-muted)", fontWeight: 600, marginBottom: "0.25rem" }}>OUTSTANDING</div>
                   <div className={styles.moneyDisplay} style={{ fontSize: "1.1rem", fontWeight: 700, color: currentDetailBalance.outstanding > 0 ? "var(--bill-gold)" : "var(--bill-accent)" }}>
-                    {currentDetailBalance.outstanding === 0 ? "✓ Settled" : formatLKR(currentDetailBalance.outstanding)}
+                    {currentDetailBalance.outstanding === 0 ? <><span aria-hidden="true">✓ </span>Settled</> : formatLKR(currentDetailBalance.outstanding)}
                   </div>
                 </div>
               </div>
@@ -1089,16 +1153,16 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                 <table className={styles.table}>
                   <thead>
                     <tr>
-                      <th>Description</th>
-                      <th style={{ width: "80px" }}>Qty</th>
-                      <th>Unit Price</th>
-                      <th>Line Total</th>
-                      {selectedInvoice.status === "draft" && canWrite && <th style={{ width: "60px" }}></th>}
+                      <th scope="col">Description</th>
+                      <th scope="col" style={{ width: "80px" }}>Qty</th>
+                      <th scope="col">Unit Price</th>
+                      <th scope="col">Line Total</th>
+                      {selectedInvoice.status === "draft" && canWrite && <th scope="col" style={{ width: "60px" }}>Action</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {!selectedInvoice.items || selectedInvoice.items.length === 0 ? (
-                      <tr><td colSpan={5} className={styles.emptyState}>No items added yet.</td></tr>
+                      <tr><td colSpan={selectedInvoice.status === "draft" && canWrite ? 5 : 4} className={styles.emptyState}>No items added yet.</td></tr>
                     ) : (
                       selectedInvoice.items.map((item) => (
                         <tr key={item.id}>
@@ -1118,7 +1182,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                   <tfoot>
                     <tr style={{ background: "var(--bill-soft)", fontWeight: 700 }}>
                       <td colSpan={3} style={{ textAlign: "right" }}>Total:</td>
-                      <td colSpan={selectedInvoice.status === "draft" ? 2 : 1} className={styles.moneyDisplay} style={{ fontSize: "1.05rem" }}>
+                      <td colSpan={selectedInvoice.status === "draft" && canWrite ? 2 : 1} className={styles.moneyDisplay} style={{ fontSize: "1.05rem" }}>
                         {formatLKR(invoiceTotal(selectedInvoice))}
                       </td>
                     </tr>
@@ -1133,7 +1197,12 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                 <h4 style={{ margin: "0 0 0.85rem", fontSize: "0.95rem", fontWeight: 700 }}>Add Treatment / Medicine Line</h4>
                 <div className={styles.lineFields}>
                   <div>
-                    <input type="text" list="presets" aria-label="Treatment description" required placeholder="Treatment description…" className={styles.formInput} value={itemDesc} onChange={(e) => setItemDesc(e.target.value)} />
+                    <input type="text" list="presets" aria-label="Treatment description" required placeholder="Treatment description…" className={styles.formInput} value={itemDesc} onChange={(e) => {
+                      const nextDesc = e.target.value;
+                      setItemDesc(nextDesc);
+                      const preset = TREATMENT_PRESETS.find((p) => p.description === nextDesc);
+                      if (preset) setItemPriceRupees(toLKRInput(preset.unitPriceMinor));
+                    }} />
                     <datalist id="presets">
                       {TREATMENT_PRESETS.map((p) => <option key={p.description} value={p.description} />)}
                     </datalist>
@@ -1147,7 +1216,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
               </form>
             ) : selectedInvoice.status === "issued" && (
               <div style={{ background: "var(--bill-issued-bg)", padding: "1rem", borderRadius: "8px", color: "var(--bill-issued)", fontSize: "0.88rem", marginBottom: "1.5rem" }}>
-                🔒 <strong>Invoice Issued &amp; Frozen:</strong> Line items and totals are permanently locked.
+                <span aria-hidden="true">🔒 </span><strong>Invoice Issued &amp; Frozen:</strong> Line items and totals are permanently locked.
               </div>
             )}
 
@@ -1159,11 +1228,11 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                   <table className={styles.table}>
                     <thead>
                       <tr>
-                        <th>Receipt ID</th>
-                        <th>Method</th>
-                        <th>Amount</th>
-                        <th>Reference</th>
-                        <th>Date / Time</th>
+                        <th scope="col">Receipt ID</th>
+                        <th scope="col">Method</th>
+                        <th scope="col">Amount</th>
+                        <th scope="col">Reference</th>
+                        <th scope="col">Date / Time</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1187,12 +1256,24 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
             )}
 
             {/* Action Bar */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
               <div>
                 {selectedInvoice.status === "draft" && canWrite && !loadingDetail && (
-                  <button type="button" style={{ background: "none", border: "none", color: "var(--bill-void)", cursor: "pointer", fontWeight: 600 }} disabled={submittingItem} onClick={() => void handleVoidInvoice(selectedInvoice)}>
-                    Void Invoice
-                  </button>
+                  confirmingVoid ? (
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
+                      <span style={{ fontSize: "0.84rem", color: "var(--bill-void)", fontWeight: 600 }}>Void this draft permanently?</span>
+                      <button type="button" className={styles.secondaryBtn} style={{ color: "var(--bill-void)", borderColor: "var(--bill-void)", padding: "0.35rem 0.75rem", fontSize: "0.82rem" }} disabled={submittingItem} onClick={() => void handleVoidInvoice(selectedInvoice)}>
+                        Confirm void
+                      </button>
+                      <button type="button" className={styles.secondaryBtn} style={{ padding: "0.35rem 0.75rem", fontSize: "0.82rem" }} disabled={submittingItem} onClick={() => setConfirmingVoid(false)}>
+                        Keep draft
+                      </button>
+                    </div>
+                  ) : (
+                    <button type="button" style={{ background: "none", border: "none", color: "var(--bill-void)", cursor: "pointer", fontWeight: 600 }} disabled={submittingItem} onClick={() => setConfirmingVoid(true)}>
+                      Void Invoice
+                    </button>
+                  )
                 )}
               </div>
               <div style={{ display: "flex", gap: "0.75rem" }}>
@@ -1204,7 +1285,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
                 <button type="button" className={styles.secondaryBtn} onClick={closeInvoiceDetail}>Close</button>
                 {selectedInvoice.status === "draft" && canWrite && !loadingDetail && (
                   <button type="button" className={styles.primaryBtn} disabled={submittingItem || !selectedInvoice.items?.length} onClick={() => void handleIssueInvoice(selectedInvoice)}>
-                    ✓ Issue &amp; Lock Invoice
+                    <span aria-hidden="true">✓ </span>Issue &amp; Lock Invoice
                   </button>
                 )}
               </div>
@@ -1214,10 +1295,10 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
 
       {/* MODAL 3: Post Payment Receipt */}
       {isReceiptModalOpen && receiptInvoice && (
-        <StaffDialog labelledBy="billing-receipt-heading" className={styles.modalCard} onDismiss={() => { if (!submittingReceipt) setIsReceiptModalOpen(false); }}>
+        <StaffDialog labelledBy="billing-receipt-heading" className={styles.modalCard} onDismiss={dismissReceiptModal}>
             <div className={styles.modalHeader}>
               <h2 id="billing-receipt-heading" className={styles.modalTitle}>Post Payment Receipt</h2>
-              <button aria-label="Close receipt form" className={styles.closeBtn} disabled={submittingReceipt} onClick={() => setIsReceiptModalOpen(false)}>×</button>
+              <button aria-label="Close receipt form" className={styles.closeBtn} disabled={submittingReceipt} onClick={dismissReceiptModal}>×</button>
             </div>
             <form onSubmit={(e) => void handlePostReceipt(e)} className={styles.formGrid}>
               <div style={{ background: "var(--bill-soft)", padding: "1rem", borderRadius: "8px", fontSize: "0.9rem", marginBottom: "0.5rem" }}>
@@ -1251,7 +1332,7 @@ export function BillingWorkspace({ preview = false }: { preview?: boolean }) {
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem", marginTop: "1rem" }}>
-                <button type="button" className={styles.secondaryBtn} disabled={submittingReceipt} onClick={() => setIsReceiptModalOpen(false)}>Cancel</button>
+                <button type="button" className={styles.secondaryBtn} disabled={submittingReceipt} onClick={dismissReceiptModal}>Cancel</button>
                 <button type="submit" className={styles.primaryBtn} style={{ background: "var(--bill-gold)" }} disabled={submittingReceipt}>
                   {submittingReceipt ? "Posting…" : retryReceipt ? "Retry Receipt" : "Post Receipt"}
                 </button>

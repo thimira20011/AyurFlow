@@ -176,7 +176,9 @@ func (s *Service) ListItems(ctx context.Context, actorID string, activeOnly bool
 	if err != nil {
 		return BotanicalItemPage{}, err
 	}
-	_ = tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return BotanicalItemPage{}, err
+	}
 
 	var nextCursor *string
 	if len(rows) > limit {
@@ -337,7 +339,12 @@ func (s *Service) ListBatches(ctx context.Context, actorID string, filter ListBa
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := s.requireRole(ctx, tx, actorID, "dispensary", "report_reader"); err != nil {
+	canonicalActor, err := s.requireRole(ctx, tx, actorID, "dispensary", "report_reader")
+	if err != nil {
+		return StockBatchPage{}, err
+	}
+	isDispensary, err := s.hasRole(ctx, tx, canonicalActor, "dispensary")
+	if err != nil {
 		return StockBatchPage{}, err
 	}
 
@@ -349,7 +356,13 @@ func (s *Service) ListBatches(ctx context.Context, actorID string, filter ListBa
 	if err != nil {
 		return StockBatchPage{}, err
 	}
-	_ = tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return StockBatchPage{}, err
+	}
+
+	if !isDispensary {
+		redactBatchesForReportReader(rows)
+	}
 
 	var nextCursor *string
 	if len(rows) > filter.Limit {
@@ -383,43 +396,61 @@ func (s *Service) StockAvailabilityReport(ctx context.Context, actorID, itemID s
 	colomboDate := ColomboDateString(now)
 	items := []StockReportItem{}
 	batches := []StockBatch{}
-	var totalConsumable, totalBlocked, totalExpired, totalUnknown int64
+	var totals StockReportTotals
 
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := s.requireRole(ctx, tx, actorID, "dispensary", "report_reader"); err != nil {
+		canonicalActor, err := s.requireRole(ctx, tx, actorID, "dispensary", "report_reader")
+		if err != nil {
+			return err
+		}
+		isDispensary, err := s.hasRole(ctx, tx, canonicalActor, "dispensary")
+		if err != nil {
 			return err
 		}
 
-		type itemBucket struct {
-			item       StockReportItem
-			consumable int64
-			blocked    int64
-			expired    int64
-			unknown    int64
-		}
-		byItem := map[string]*itemBucket{}
-		order := []string{}
-
+		// Compute per-item totals in SQL across ALL batches (never truncated by batch row limit).
 		itemRows, err := tx.Query(ctx, `
-			SELECT id::text, code, display_name, active
-			FROM botanical_items
-			WHERE ($1::uuid IS NULL OR id = $1::uuid)
-			ORDER BY display_name ASC, id ASC`, filterItemID)
+			SELECT bi.id::text, bi.code, bi.display_name, bi.active,
+			       COUNT(sb.id)::int AS batch_count,
+			       COALESCE(SUM(CASE WHEN sb.id IS NOT NULL AND NOT sb.blocked AND sb.expires_at IS NOT NULL AND sb.expires_at >= $2::date AND sb.remaining_grams > 0 THEN sb.remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+			       COALESCE(SUM(CASE WHEN sb.id IS NOT NULL AND sb.blocked THEN sb.remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+			       COALESCE(SUM(CASE WHEN sb.id IS NOT NULL AND NOT sb.blocked AND sb.expires_at IS NOT NULL AND sb.expires_at < $2::date THEN sb.remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+			       COALESCE(SUM(CASE WHEN sb.id IS NOT NULL AND NOT sb.blocked AND sb.expires_at IS NULL THEN sb.remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text
+			FROM botanical_items bi
+			LEFT JOIN stock_batches sb ON sb.item_id = bi.id
+			WHERE ($1::uuid IS NULL OR bi.id = $1::uuid)
+			GROUP BY bi.id, bi.code, bi.display_name, bi.active
+			ORDER BY bi.display_name ASC, bi.id ASC`, filterItemID, colomboDate)
 		if err != nil {
 			return err
 		}
 		for itemRows.Next() {
-			var b itemBucket
-			if err := itemRows.Scan(&b.item.ItemID, &b.item.ItemCode, &b.item.ItemDisplayName, &b.item.Active); err != nil {
+			var row StockReportItem
+			if err := itemRows.Scan(
+				&row.ItemID, &row.ItemCode, &row.ItemDisplayName, &row.Active,
+				&row.BatchCount, &row.ConsumableGrams, &row.BlockedGrams, &row.ExpiredGrams, &row.UnknownExpiryGrams,
+			); err != nil {
 				itemRows.Close()
 				return err
 			}
-			byItem[b.item.ItemID] = &b
-			order = append(order, b.item.ItemID)
+			items = append(items, row)
 		}
 		err = itemRows.Err()
 		itemRows.Close()
 		if err != nil {
+			return err
+		}
+
+		if err := tx.QueryRow(ctx, `
+			SELECT
+				COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NOT NULL AND expires_at >= $2::date AND remaining_grams > 0 THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+				COALESCE(SUM(CASE WHEN blocked THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+				COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NOT NULL AND expires_at < $2::date THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+				COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NULL THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text
+			FROM stock_batches
+			WHERE ($1::uuid IS NULL OR item_id = $1::uuid)`,
+			filterItemID, colomboDate,
+		).Scan(&totals.ConsumableGrams, &totals.BlockedGrams, &totals.ExpiredGrams, &totals.UnknownExpiryGrams); err != nil {
 			return err
 		}
 
@@ -455,46 +486,12 @@ func (s *Service) StockAvailabilityReport(ctx context.Context, actorID, itemID s
 			}
 			b.Eligibility = EvaluateEligibility(b.Blocked, remMg, b.ExpiresAt, colomboDate)
 			batches = append(batches, b)
-
-			bucket, ok := byItem[b.ItemID]
-			if !ok {
-				bucket = &itemBucket{
-					item: StockReportItem{
-						ItemID:          b.ItemID,
-						ItemCode:        b.ItemCode,
-						ItemDisplayName: b.ItemDisplayName,
-					},
-				}
-				byItem[b.ItemID] = bucket
-				order = append(order, b.ItemID)
-			}
-			bucket.item.BatchCount++
-			switch b.Eligibility {
-			case EligibilityEligible:
-				bucket.consumable += remMg
-				totalConsumable += remMg
-			case EligibilityBlocked:
-				bucket.blocked += remMg
-				totalBlocked += remMg
-			case EligibilityExpired:
-				bucket.expired += remMg
-				totalExpired += remMg
-			case EligibilityUnknownExpiry:
-				bucket.unknown += remMg
-				totalUnknown += remMg
-			}
 		}
 		if err := batchRows.Err(); err != nil {
 			return err
 		}
-
-		for _, id := range order {
-			bucket := byItem[id]
-			bucket.item.ConsumableGrams = FormatMilligramsToGrams(bucket.consumable)
-			bucket.item.BlockedGrams = FormatMilligramsToGrams(bucket.blocked)
-			bucket.item.ExpiredGrams = FormatMilligramsToGrams(bucket.expired)
-			bucket.item.UnknownExpiryGrams = FormatMilligramsToGrams(bucket.unknown)
-			items = append(items, bucket.item)
+		if !isDispensary {
+			redactBatchesForReportReader(batches)
 		}
 		return nil
 	})
@@ -506,15 +503,30 @@ func (s *Service) StockAvailabilityReport(ctx context.Context, actorID, itemID s
 		GeneratedAt:  now,
 		ClinicDate:   colomboDate,
 		FilterItemID: filterItemID,
-		Totals: StockReportTotals{
-			ConsumableGrams:    FormatMilligramsToGrams(totalConsumable),
-			BlockedGrams:       FormatMilligramsToGrams(totalBlocked),
-			ExpiredGrams:       FormatMilligramsToGrams(totalExpired),
-			UnknownExpiryGrams: FormatMilligramsToGrams(totalUnknown),
-		},
-		Items:   items,
-		Batches: batches,
+		Totals:       totals,
+		Items:        items,
+		Batches:      batches,
 	}, nil
+}
+
+func redactBatchesForReportReader(batches []StockBatch) {
+	for i := range batches {
+		batches[i].BlockReason = nil
+		batches[i].BlockedBy = nil
+		batches[i].BlockedAt = nil
+		batches[i].ReceivedBy = ""
+	}
+}
+
+func (s *Service) hasRole(ctx context.Context, tx pgx.Tx, canonicalActor, role string) (bool, error) {
+	var held bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM staff_roles
+			WHERE staff_id = $1 AND role_code = $2
+			FOR SHARE
+		)`, canonicalActor, role).Scan(&held)
+	return held, err
 }
 
 func (s *Service) requireRole(ctx context.Context, tx pgx.Tx, actorID string, allowedRoles ...string) (string, error) {

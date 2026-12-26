@@ -289,16 +289,16 @@
 .searchControls .searchButton { min-width: 9rem; }
 .identityMatch { grid-column: 1 / -1; order: 5; margin-top: .5rem; color: var(--patient-ink); }
 .identityMatch summary { cursor: pointer; font-weight: 600; }
-.identityMatch .searchForm { max-width: 42rem; margin-top: 1rem; padding: 1.25rem; background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.png') center / cover; border: 1px solid var(--patient-border); border-radius: 8px; }
+.identityMatch .searchForm { max-width: 42rem; margin-top: 1rem; padding: 1.25rem; background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.webp') center / cover; border: 1px solid var(--patient-border); border-radius: 8px; }
 .identityMatch .searchForm .input { margin-bottom: .7rem; }
 .results { grid-column: 1; margin: 0; min-width: 0; }
 .recordPanel { grid-column: 2; min-height: 0; }
-.recordPanel, .accessPanel { background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.png') center / cover; border-color: var(--patient-border); box-shadow: 0 4px 16px #21483a12; }
+.recordPanel, .accessPanel { background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.webp') center / cover; border-color: var(--patient-border); box-shadow: 0 4px 16px #21483a12; }
 .recordPanel { padding: 1.25rem; }
 .resultCount { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .resultHeader, .resultButton { display: grid; grid-template-columns: 1.45fr .9fr .85fr .8fr; gap: .6rem; align-items: center; }
 .resultHeader { padding: .7rem .65rem; background: #efebdf; border: 1px solid var(--patient-border); border-radius: 7px 7px 0 0; color: var(--patient-muted); font-size: .75rem; }
-.resultList { border: 1px solid var(--patient-border); border-top: 0; border-radius: 0 0 7px 7px; background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.png') center / cover; }
+.resultList { border: 1px solid var(--patient-border); border-top: 0; border-radius: 0 0 7px 7px; background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.webp') center / cover; }
 .resultButton { min-height: 48px; padding: .7rem .65rem; font-size: .82rem; }
 .resultName { font-size: .82rem; font-weight: 500; }
 .resultValue, .resultMeta { color: var(--patient-muted); font-size: .78rem; overflow-wrap:anywhere; }
@@ -320,7 +320,7 @@
 .registerView .recordPanel { width: 100%; background: none; border: 0; box-shadow: none; padding: 0; }
 .registerView .recordPanel > .sectionHeading { border: 0; margin-bottom: .8rem; padding: 0; }
 .registerLayout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(15rem, .8fr); gap: 1.25rem; align-items: start; }
-.registerLayout > div, .guidance { padding: 1.5rem; border: 1px solid var(--patient-border); border-radius: 8px; background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.png') center / cover; box-shadow: 0 4px 16px #21483a12; }
+.registerLayout > div, .guidance { padding: 1.5rem; border: 1px solid var(--patient-border); border-radius: 8px; background: linear-gradient(#fcf8eeee,#fcf8eeee),url('/brand/paper.webp') center / cover; box-shadow: 0 4px 16px #21483a12; }
 .registerLayout .fields { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }
 .registerLayout .fields > :first-child, .registerLayout .fields > .hint, .registerLayout .identityFields { grid-column: 1 / -1; }
 .registerLayout .identityFields { grid-template-columns: repeat(2,minmax(0,1fr)); }

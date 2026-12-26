@@ -128,8 +128,8 @@ func (s *Service) ConfirmConsumption(ctx context.Context, actor, preparationID s
 		if err := uuid.Scan(operation); err != nil {
 			return ErrValidation
 		}
-		lockKey := int64(binary.BigEndian.Uint64(uuid.Bytes[:8]))
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
+		lockKey := int32(binary.BigEndian.Uint32(uuid.Bytes[:4]))
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(5109016, $1)`, lockKey); err != nil {
 			return err
 		}
 		var previousID, previousHash string
@@ -194,7 +194,7 @@ func (s *Service) ConfirmConsumption(ctx context.Context, actor, preparationID s
 			var itemID, remaining string
 			var blocked bool
 			var nullableExpiry *string
-			err := tx.QueryRow(ctx, `SELECT item_id::text,remaining_grams::text,expires_at::text,blocked
+			err := tx.QueryRow(ctx, `SELECT item_id::text,remaining_grams::text,to_char(expires_at, 'YYYY-MM-DD'),blocked
 				FROM stock_batches WHERE id=$1 FOR UPDATE`, allocation.id).Scan(&itemID, &remaining, &nullableExpiry, &blocked)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound

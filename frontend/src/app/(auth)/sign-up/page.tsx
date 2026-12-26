@@ -1,4 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "Access Help",
+  description: "Administrator-managed staff access instructions for AyurFlow.",
+};
 
 export default function SignUpPage() {
   return <div className="heritage-card">

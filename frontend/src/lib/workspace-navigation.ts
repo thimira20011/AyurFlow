@@ -1,5 +1,6 @@
 export const workspaces = [
   { role: "receptionist", title: "Reception", home: "/reception", links: [
+    { label: "Workspace", href: "/workspace" },
     { label: "Overview", href: "/reception" },
     { label: "Patients", href: "/patients" }, { label: "Schedule", href: "/scheduling" },
   ] },

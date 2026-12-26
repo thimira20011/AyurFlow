@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatLKR, formatClinicDateTime } from "../src/lib/format.ts";
+import { parseLKRMinor, toLKRInput } from "../src/features/billing/money.ts";
 
 test("LKR formatting requires safe integer minor units and produces en-LK currency", () => {
   // Rs. 1,500.00 = 150000 minor units
@@ -13,10 +14,28 @@ test("LKR formatting requires safe integer minor units and produces en-LK curren
   assert.throws(() => formatLKR(Infinity), /Expected safe integer minor units/);
 });
 
-test("DateTime formatting displays in Asia/Colombo timezone", () => {
+test("parseLKRMinor and toLKRInput handle precision limits and negative values safely", () => {
+  assert.equal(parseLKRMinor("1500"), 150000);
+  assert.equal(parseLKRMinor("1500.5"), 150050);
+  assert.equal(parseLKRMinor("4000.10"), 400010);
+  assert.equal(parseLKRMinor("0.01"), 1);
+  assert.equal(parseLKRMinor("4000.105"), null);
+  assert.equal(parseLKRMinor("-10.00"), null);
+  assert.equal(parseLKRMinor("abc"), null);
+
+  assert.equal(toLKRInput(0), "0.00");
+  assert.equal(toLKRInput(5), "0.05");
+  assert.equal(toLKRInput(400010), "4000.10");
+  assert.equal(toLKRInput(-50), "-0.50");
+  assert.equal(toLKRInput(-125075), "-1250.75");
+  assert.equal(toLKRInput(Number.NaN), "0.00");
+});
+
+test("DateTime formatting displays in Asia/Colombo timezone and guards invalid input", () => {
   // 2026-10-24T04:30:00Z is 10:00 AM Asia/Colombo (+05:30)
   const formatted = formatClinicDateTime("2026-10-24T04:30:00Z");
   assert.match(formatted, /10:00/);
+  assert.equal(formatClinicDateTime("not-a-date"), "Invalid date");
 });
 
 test("Derived balance computation prevents overpayment and handles partial deposit", () => {
@@ -32,7 +51,7 @@ test("Derived balance computation prevents overpayment and handles partial depos
   assert.equal(totalPaid, 750000);
   assert.equal(outstanding, 250000);
 
-  // An overpayment payment of Rs. 3,000 (300,000 minor units) would exceed outstanding
+  // An overpayment of Rs. 3,000 (300,000 minor units) exceeds outstanding
   const newPayment = 300000;
   assert.equal(newPayment > outstanding, true);
 
@@ -57,56 +76,30 @@ test("Payment method and operation ID validation rules", () => {
   assert.equal(uuidRegex.test(""), false);
 });
 
-test("TASK-BILL-05: Outstanding report aging bucket classification", () => {
-  const getBucket = (days) => {
-    if (days <= 30) return "0-30";
-    if (days <= 60) return "31-60";
-    if (days <= 90) return "61-90";
-    return "90+";
-  };
-
-  assert.equal(getBucket(0), "0-30");
-  assert.equal(getBucket(15), "0-30");
-  assert.equal(getBucket(30), "0-30");
-  assert.equal(getBucket(31), "31-60");
-  assert.equal(getBucket(60), "31-60");
-  assert.equal(getBucket(61), "61-90");
-  assert.equal(getBucket(90), "61-90");
-  assert.equal(getBucket(91), "90+");
-  assert.equal(getBucket(180), "90+");
-});
-
-test("TASK-BILL-05: Invoice status transition rules enforce immutability", () => {
-  // Allowed actions by invoice status
-  const canAddItem = (status) => status === "draft";
-  const canRemoveItem = (status) => status === "draft";
+test("Invoice lifecycle enforces draft-only edits/void and issued immutability", () => {
+  // Matches backend billing/service.go and DB triggers in 000018
+  const canEditLines = (status) => status === "draft";
   const canIssue = (status, itemCount) => status === "draft" && itemCount > 0;
-  const canVoid = (status, totalPaid) => status === "issued" && totalPaid === 0;
+  const canVoid = (status) => status === "draft";
   const canRecordReceipt = (status, outstanding) => status === "issued" && outstanding > 0;
 
-  // Draft invoice
-  assert.equal(canAddItem("draft"), true);
-  assert.equal(canRemoveItem("draft"), true);
-  assert.equal(canIssue("draft", 0), false); // cannot issue empty invoice
+  // Draft invoice: editable, voidable, issuable once it has lines, never payable
+  assert.equal(canEditLines("draft"), true);
+  assert.equal(canIssue("draft", 0), false);
   assert.equal(canIssue("draft", 2), true);
-  assert.equal(canVoid("draft", 0), false); // draft cannot be voided, must be issued first
-  assert.equal(canRecordReceipt("draft", 100000), false); // cannot pay draft
+  assert.equal(canVoid("draft"), true);
+  assert.equal(canRecordReceipt("draft", 100000), false);
 
-  // Issued invoice with no payments
-  assert.equal(canAddItem("issued"), false); // immutable items
-  assert.equal(canRemoveItem("issued"), false);
-  assert.equal(canIssue("issued", 2), false); // already issued
-  assert.equal(canVoid("issued", 0), true); // uncollected issued invoice can be voided
+  // Issued invoice: permanently locked, cannot be voided, accepts receipts up to balance
+  assert.equal(canEditLines("issued"), false);
+  assert.equal(canIssue("issued", 2), false);
+  assert.equal(canVoid("issued"), false);
   assert.equal(canRecordReceipt("issued", 500000), true);
+  assert.equal(canRecordReceipt("issued", 0), false);
 
-  // Issued invoice with payments
-  assert.equal(canVoid("issued", 250000), false); // cannot void invoice with recorded receipts
-  assert.equal(canRecordReceipt("issued", 0), false); // settled invoice cannot accept more receipts
-
-  // Voided invoice
-  assert.equal(canAddItem("voided"), false);
-  assert.equal(canRemoveItem("voided"), false);
-  assert.equal(canIssue("voided", 1), false);
-  assert.equal(canVoid("voided", 0), false);
-  assert.equal(canRecordReceipt("voided", 100000), false);
+  // Void invoice: terminal
+  assert.equal(canEditLines("void"), false);
+  assert.equal(canIssue("void", 1), false);
+  assert.equal(canVoid("void"), false);
+  assert.equal(canRecordReceipt("void", 100000), false);
 });

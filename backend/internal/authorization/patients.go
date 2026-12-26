@@ -25,6 +25,12 @@ func (p *PatientPolicy) CanSearch(ctx context.Context, tx pgx.Tx, actor string) 
 	return p.require(ctx, tx, actor, PatientSearch, Resource{})
 }
 
+// SearchCoversRead indicates that CanSearch grants read access to all matched
+// patient records, allowing Search to skip redundant per-row authorization queries.
+func (p *PatientPolicy) SearchCoversRead() bool {
+	return p != nil && p.Authorizer.Records == nil
+}
+
 func (p *PatientPolicy) CanRead(ctx context.Context, tx pgx.Tx, actor, id string) error {
 	return p.require(ctx, tx, actor, PatientRead, Resource{Kind: "patient", ID: id})
 }

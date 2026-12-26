@@ -74,7 +74,7 @@ async function main() {
     stage = 'secure host-only session cookie attributes';
     const header = response.headers()['set-cookie'] ?? '';
     check(header.startsWith('__Host-ayurflow_session=') && /; Secure/i.test(header) &&
-      /; HttpOnly/i.test(header) && /; SameSite=Lax/i.test(header) && /; Path=\//i.test(header) && !/; Domain=/i.test(header));
+      /; HttpOnly/i.test(header) && /; SameSite=Strict/i.test(header) && /; Path=\//i.test(header) && !/; Domain=/i.test(header));
     stage = 'administrator role boundaries';
     const staffList = await admin.get('/api/v1/admin/staff');
     const patientList = await admin.get('/api/v1/patients?q=Synthetic');

@@ -311,6 +311,14 @@ func (s *Service) Advance(ctx context.Context, actor, planID string, version int
 }
 
 func lockPlan(ctx context.Context, tx pgx.Tx, actor, id string) (Plan, error) {
+	return loadPlan(ctx, tx, actor, id, true)
+}
+
+func readPlan(ctx context.Context, tx pgx.Tx, actor, id string) (Plan, error) {
+	return loadPlan(ctx, tx, actor, id, false)
+}
+
+func loadPlan(ctx context.Context, tx pgx.Tx, actor, id string, forUpdate bool) (Plan, error) {
 	var plan Plan
 	err := tx.QueryRow(ctx, `SELECT id::text,patient_id::text FROM care_plans WHERE id=$1`, id).Scan(&plan.ID, &plan.PatientID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -322,9 +330,13 @@ func lockPlan(ctx context.Context, tx pgx.Tx, actor, id string) (Plan, error) {
 	if err := requireClinicalWrite(ctx, tx, actor, plan.PatientID); err != nil {
 		return Plan{}, err
 	}
+	lockClause := "FOR SHARE"
+	if forUpdate {
+		lockClause = "FOR UPDATE"
+	}
 	var current pgtype.Int4
 	err = tx.QueryRow(ctx, `SELECT status,current_stage_ordinal,record_version FROM care_plans
-		WHERE id=$1 FOR UPDATE`, id).Scan(&plan.Status, &current, &plan.Version)
+		WHERE id=$1 `+lockClause, id).Scan(&plan.Status, &current, &plan.Version)
 	if current.Valid {
 		plan.CurrentOrdinal = int(current.Int32)
 	}

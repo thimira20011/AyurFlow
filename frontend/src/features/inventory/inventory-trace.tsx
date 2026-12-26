@@ -11,6 +11,12 @@ const colomboDateTime = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Colombo", dateStyle: "medium", timeStyle: "short",
 });
 
+function formatColombo(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "Date unavailable";
+  return colomboDateTime.format(parsed);
+}
+
 export default function InventoryTrace() {
   const [direction, setDirection] = useState<"batch" | "patient">("batch");
   const [record, setRecord] = useState("");
@@ -96,11 +102,13 @@ export default function InventoryTrace() {
     <TableRegion label="Traceability results">
       <table className={styles.table}>
         <thead><tr><th scope="col">Patient</th><th scope="col">Batch</th><th scope="col">Actual quantity</th><th scope="col">Session</th><th scope="col">Confirmed (Colombo)</th></tr></thead>
-        <tbody>{rows?.map(row => <tr key={`${row.preparationId}-${row.batchId}`}>
+        <tbody>{rows && rows.length > 0 ? rows.map(row => <tr key={`${row.preparationId}-${row.batchId}`}>
           <td>{row.patientDisplayName}<div className={styles.hint}>{row.patientId}</div></td>
           <td>{row.batchReference}</td><td>{row.quantityGrams} g</td><td>{row.sessionId}</td>
-          <td>{colomboDateTime.format(new Date(row.confirmedAt))}</td>
-        </tr>)}</tbody>
+          <td>{formatColombo(row.confirmedAt)}</td>
+        </tr>) : <tr><td colSpan={5} className={styles.hint}>
+          {rows === null ? "Enter a batch or patient ID above and trace confirmed use." : "No confirmed use found for this record."}
+        </td></tr>}</tbody>
       </table>
     </TableRegion>
     {nextCursor && <div className={styles.actions}>

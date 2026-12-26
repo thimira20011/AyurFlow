@@ -2,7 +2,9 @@
 name: ayurflow-pilot
 services:
   migrate:
-    build: ../backend
+    build:
+      context: ../backend
+      target: maintenance
     entrypoint: ["migrate"]
     environment:
       DATABASE_URL_FILE: /run/secrets/migration_database_url
@@ -14,7 +16,9 @@ services:
     security_opt: [no-new-privileges:true]
 
   backend:
-    build: ../backend
+    build:
+      context: ../backend
+      target: runtime
     environment:
       APP_ENV: pilot
       HTTP_ADDR: 0.0.0.0:8080
@@ -54,6 +58,8 @@ services:
     networks: [application]
     depends_on: [backend, frontend]
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     security_opt: [no-new-privileges:true]
 
 networks:

@@ -84,31 +84,45 @@ func validWindow(start, end time.Time) bool {
 	return !start.IsZero() && end.After(start) && end.Sub(start) <= 24*time.Hour && start.After(time.Now().Add(-time.Minute))
 }
 
-func requireRole(ctx context.Context, tx pgx.Tx, actor string, roles ...string) error {
+func actorRoles(ctx context.Context, tx pgx.Tx, actor string, allowed ...string) (map[string]bool, error) {
 	if !validUUID(actor) {
-		return ErrForbidden
+		return nil, ErrForbidden
 	}
 	var active bool
 	if err := tx.QueryRow(ctx, `SELECT active FROM staff_accounts WHERE id=$1 FOR SHARE`, actor).Scan(&active); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrForbidden
+			return nil, ErrForbidden
 		}
-		return err
+		return nil, err
 	}
 	if !active {
-		return ErrForbidden
+		return nil, ErrForbidden
 	}
-	for _, role := range roles {
-		var held string
-		err := tx.QueryRow(ctx, `SELECT role_code FROM staff_roles WHERE staff_id=$1 AND role_code=$2 FOR SHARE`, actor, role).Scan(&held)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
+	rows, err := tx.Query(ctx, `SELECT role_code FROM staff_roles WHERE staff_id=$1 AND role_code = ANY($2::text[]) FOR SHARE`, actor, allowed)
+	if err != nil {
+		return nil, err
 	}
-	return ErrForbidden
+	defer rows.Close()
+	held := make(map[string]bool, len(allowed))
+	for rows.Next() {
+		var role string
+		if err := rows.Scan(&role); err != nil {
+			return nil, err
+		}
+		held[role] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(held) == 0 {
+		return nil, ErrForbidden
+	}
+	return held, nil
+}
+
+func requireRole(ctx context.Context, tx pgx.Tx, actor string, roles ...string) error {
+	_, err := actorRoles(ctx, tx, actor, roles...)
+	return err
 }
 
 func safeError(err error) error {
@@ -154,7 +168,7 @@ func (s *Service) CreateRoom(ctx context.Context, actor, code, name string) (Roo
 }
 
 func (s *Service) ListRooms(ctx context.Context, actor string) ([]Room, error) {
-	var result []Room
+	result := []Room{}
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := requireRole(ctx, tx, actor, "receptionist", "therapist", "clinician"); err != nil {
 			return err
@@ -190,12 +204,19 @@ func (s *Service) AddAvailability(ctx context.Context, actor string, roomID, the
 		}
 		if roomID != nil {
 			var active bool
-			if err := tx.QueryRow(ctx, `SELECT active FROM clinic_rooms WHERE id=$1 FOR SHARE`, *roomID).Scan(&active); err != nil || !active {
+			err := tx.QueryRow(ctx, `SELECT active FROM clinic_rooms WHERE id=$1 FOR SHARE`, *roomID).Scan(&active)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
 				return ErrNotFound
+			}
+			if err != nil {
+				return err
 			}
 		} else {
 			if err := requireRole(ctx, tx, *therapistID, "therapist"); err != nil {
-				return ErrNotFound
+				if errors.Is(err, ErrForbidden) {
+					return ErrNotFound
+				}
+				return err
 			}
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO resource_availability(room_id,therapist_id,starts_at,ends_at,created_by)
@@ -209,7 +230,8 @@ func (s *Service) AddAvailability(ctx context.Context, actor string, roomID, the
 }
 
 // ChangeAvailability preserves coverage for every booked or running session.
-// Booking takes share locks on the covering windows, so it cannot race this edit.
+// Locking all availability windows for the same room or therapist in ascending
+// ID order prevents multi-window write-skew races while matching Book's lock order.
 func (s *Service) ChangeAvailability(ctx context.Context, actor, id string, start, end time.Time) (Availability, error) {
 	if !validUUID(id) || !validWindow(start, end) {
 		return Availability{}, ErrValidation
@@ -219,7 +241,34 @@ func (s *Service) ChangeAvailability(ctx context.Context, actor, id string, star
 		if err := requireRole(ctx, tx, actor, "receptionist"); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `SELECT id::text,room_id::text,therapist_id::text,starts_at,ends_at
+		var targetRoom, targetTherapist *string
+		err := tx.QueryRow(ctx, `SELECT room_id::text, therapist_id::text
+			FROM resource_availability WHERE id=$1`, id).Scan(&targetRoom, &targetTherapist)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		// Lock all windows for this single resource in deterministic ascending id order.
+		var lockRows pgx.Rows
+		if targetRoom != nil {
+			lockRows, err = tx.Query(ctx, `SELECT id::text FROM resource_availability WHERE room_id=$1 ORDER BY id FOR UPDATE`, *targetRoom)
+		} else {
+			lockRows, err = tx.Query(ctx, `SELECT id::text FROM resource_availability WHERE therapist_id=$1 ORDER BY id FOR UPDATE`, *targetTherapist)
+		}
+		if err != nil {
+			return err
+		}
+		for lockRows.Next() {
+		}
+		if err := lockRows.Err(); err != nil {
+			lockRows.Close()
+			return err
+		}
+		lockRows.Close()
+
+		err = tx.QueryRow(ctx, `SELECT id::text,room_id::text,therapist_id::text,starts_at,ends_at
 			FROM resource_availability WHERE id=$1 FOR UPDATE`, id).Scan(&out.ID, &out.RoomID, &out.TherapistID, &out.StartsAt, &out.EndsAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -256,7 +305,7 @@ func (s *Service) ListAvailability(ctx context.Context, actor string, start, end
 	if !end.After(start) || end.Sub(start) > 31*24*time.Hour {
 		return nil, ErrValidation
 	}
-	var result []Availability
+	result := []Availability{}
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := requireRole(ctx, tx, actor, "receptionist", "therapist", "clinician"); err != nil {
 			return err
@@ -295,8 +344,12 @@ func checkBooking(ctx context.Context, tx pgx.Tx, patientID, planID, stageID, ro
 		return ErrConflict
 	}
 	var active bool
-	if err := tx.QueryRow(ctx, `SELECT active FROM clinic_rooms WHERE id=$1 FOR SHARE`, roomID).Scan(&active); err != nil || !active {
+	err = tx.QueryRow(ctx, `SELECT active FROM clinic_rooms WHERE id=$1 FOR SHARE`, roomID).Scan(&active)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
 		return ErrConflict
+	}
+	if err != nil {
+		return err
 	}
 	for _, resource := range []struct{ column, id string }{{"room_id", roomID}, {"therapist_id", therapistID}} {
 		var covering string
@@ -341,41 +394,38 @@ func (s *Service) ListSessions(ctx context.Context, actor string, start, end tim
 	if !end.After(start) || end.Sub(start) > 31*24*time.Hour {
 		return nil, ErrValidation
 	}
-	var result []Session
+	result := []Session{}
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		role := "receptionist"
-		if err := requireRole(ctx, tx, actor, role); err != nil {
-			if !errors.Is(err, ErrForbidden) {
-				return err
-			}
-			role = "therapist"
-			if err := requireRole(ctx, tx, actor, role); err != nil {
-				if !errors.Is(err, ErrForbidden) {
-					return err
-				}
-				role = "clinician"
-				if err := requireRole(ctx, tx, actor, role); err != nil {
-					return err
-				}
-			}
+		held, err := actorRoles(ctx, tx, actor, "receptionist", "therapist", "clinician")
+		if err != nil {
+			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+sessionColumns+` FROM therapy_sessions
-			WHERE starts_at < $2 AND ends_at > $1 AND ($3='receptionist' OR
-			($3='therapist' AND therapist_id=$4) OR
-			($3='clinician' AND EXISTS(SELECT 1 FROM patient_clinician_assignments a
-				WHERE a.patient_id=therapy_sessions.patient_id AND a.clinician_id=$4 AND a.revoked_at IS NULL)))
-			ORDER BY starts_at,id LIMIT 200`, start.UTC(), end.UTC(), role, actor)
+		isReception, isTherapist, isClinician := held["receptionist"], held["therapist"], held["clinician"]
+		rows, err := tx.Query(ctx, `SELECT `+sessionColumns+`,
+			($4::boolean AND therapist_id=$6) OR
+			($5::boolean AND EXISTS(SELECT 1 FROM patient_clinician_assignments a
+				WHERE a.patient_id=therapy_sessions.patient_id AND a.clinician_id=$6 AND a.revoked_at IS NULL)) AS can_see_obs
+			FROM therapy_sessions
+			WHERE starts_at < $2 AND ends_at > $1 AND (
+				$3::boolean
+				OR ($4::boolean AND therapist_id=$6)
+				OR ($5::boolean AND EXISTS(SELECT 1 FROM patient_clinician_assignments a
+					WHERE a.patient_id=therapy_sessions.patient_id AND a.clinician_id=$6 AND a.revoked_at IS NULL))
+			)
+			ORDER BY starts_at,id LIMIT 200`, start.UTC(), end.UTC(), isReception, isTherapist, isClinician, actor)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			item, err := scanSession(rows)
-			if err != nil {
+			var item Session
+			var canSeeObs bool
+			if err := rows.Scan(&item.ID, &item.PatientID, &item.PlanID, &item.StageID, &item.RoomID, &item.TherapistID,
+				&item.StartsAt, &item.EndsAt, &item.Status, &item.Observations, &item.CancellationReason, &item.Version, &canSeeObs); err != nil {
 				return err
 			}
-			// Reception needs booking details without clinical delivery observations.
-			if role == "receptionist" {
+			// Reception-only access never exposes clinical delivery observations.
+			if !canSeeObs {
 				item.Observations = nil
 			}
 			result = append(result, item)
@@ -443,7 +493,10 @@ func (s *Service) Start(ctx context.Context, actor, id string) (Session, error) 
 			return ErrForbidden
 		}
 		if err := clinical.RequireSessionClearance(ctx, tx, planID, stageID); err != nil {
-			return ErrConflict
+			if errors.Is(err, clinical.ErrConflict) || errors.Is(err, clinical.ErrNotFound) {
+				return ErrConflict
+			}
+			return err
 		}
 		current, err := scanSession(tx.QueryRow(ctx, `SELECT `+sessionColumns+` FROM therapy_sessions WHERE id=$1 FOR UPDATE`, id))
 		if err != nil {
@@ -540,7 +593,10 @@ func (s *Service) Cancel(ctx context.Context, actor, id, reason string) (Session
 func (s *Service) CanComplete(ctx context.Context, tx pgx.Tx, planID, stageID string) error {
 	var ordinal int
 	if err := tx.QueryRow(ctx, `SELECT ordinal FROM plan_stages WHERE id=$1 AND plan_id=$2`, stageID, planID).Scan(&ordinal); err != nil {
-		return clinical.ErrCompletionPending
+		if errors.Is(err, pgx.ErrNoRows) {
+			return clinical.ErrCompletionPending
+		}
+		return err
 	}
 	var completed, pending int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='completed'),
