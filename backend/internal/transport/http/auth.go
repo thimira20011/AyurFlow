@@ -39,7 +39,11 @@ type AuthRoutes struct {
 }
 
 func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
-	limiter := newLoginRateLimiter()
+	// Enforce a tight per-IP budget on failed credentials (20 burst, 0.5/s) so
+	// brute-force/stuffing stops before Argon2id, plus a higher total ceiling
+	// (120 burst, 5/s) so shared clinic NATs never lock out valid staff logins.
+	totalLimiter := newIPRateLimiter(120, 5.0)
+	failLimiter := newIPRateLimiter(20, 0.5)
 	group := api.Group("/auth")
 	group.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	group.POST("/login", func(c *gin.Context) {
@@ -47,7 +51,8 @@ func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
 			c.JSON(http.StatusForbidden, failure("forbidden", "Request origin is not allowed."))
 			return
 		}
-		if !limiter.allow(c.ClientIP()) {
+		clientIP := c.ClientIP()
+		if !totalLimiter.allow(clientIP) || !failLimiter.hasToken(clientIP) {
 			c.JSON(http.StatusTooManyRequests, failure("too_many_requests", "Too many login attempts. Please wait and retry."))
 			return
 		}
@@ -64,6 +69,7 @@ func registerAuth(api *gin.RouterGroup, routes AuthRoutes) {
 			c.Request.Context(), input.LoginIdentifier, input.Password, previousToken,
 		)
 		if errors.Is(err, auth.ErrCredentials) {
+			failLimiter.consume(clientIP)
 			c.JSON(http.StatusUnauthorized, failure("invalid_credentials", "Invalid login identifier or password."))
 			return
 		}

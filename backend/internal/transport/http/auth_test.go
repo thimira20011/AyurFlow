@@ -201,9 +201,8 @@ func TestLoginRejectsUnknownFieldsDuplicateCookiesAndEnforcesRateLimit(t *testin
 		t.Fatalf("same-site session status=%d want 403", sameSiteRec.Code)
 	}
 
-	// Exhaust 30-request burst from a single source IP and verify 429 protection.
-	hit429 := false
-	for range 35 {
+	// Shared clinic NAT: 50 valid sequential logins from one IP succeed without 429.
+	for range 50 {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
 			strings.NewReader(`{"loginIdentifier":"user","password":"password"}`))
 		r.RemoteAddr = "203.0.113.10:12345"
@@ -211,12 +210,29 @@ func TestLoginRejectsUnknownFieldsDuplicateCookiesAndEnforcesRateLimit(t *testin
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("valid clinic login hit unexpected status=%d", w.Code)
+		}
+	}
+
+	// Brute-force protection: 20 failed logins from one IP exhaust failLimiter and trigger 429.
+	failService := &fakeSessions{loginError: auth.ErrCredentials}
+	failRouter := NewRouter(nil, AuthRoutes{Service: failService, AllowedOrigin: "https://clinic.example"})
+	hit429 := false
+	for range 25 {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+			strings.NewReader(`{"loginIdentifier":"user","password":"wrong"}`))
+		r.RemoteAddr = "203.0.113.99:54321"
+		r.Header.Set("Origin", "https://clinic.example")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		failRouter.ServeHTTP(w, r)
 		if w.Code == http.StatusTooManyRequests {
 			hit429 = true
 			break
 		}
 	}
 	if !hit429 {
-		t.Fatal("expected per-IP login rate limit to return 429")
+		t.Fatal("expected per-IP failed-login rate limit to return 429")
 	}
 }
