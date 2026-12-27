@@ -1,9 +1,28 @@
-# Database foundation
+# Database Migrations
 
-Run `go run ./cmd/migrate` from `backend/` with `DATABASE_URL` set. Forward migrations are embedded in the executable, applied in filename order, recorded in `schema_migrations`, and protected by a transaction-level advisory lock. The pending batch runs in one transaction. Run migrations explicitly before starting the API.
+Run `go run ./cmd/migrate` from `backend/` with either `DATABASE_URL` or `DATABASE_URL_FILE` set. Forward migrations are embedded in the binary via `go:embed`, executed in filename order, recorded in `schema_migrations`, and serialized with a namespaced transaction advisory lock (`pg_advisory_xact_lock(5109, 4)`). All pending migrations in a run commit atomically in a single transaction.
 
-Use six-digit sequential filenames. `000001`–`000005` are allocated to identity, roles, throttling, audit integrity, billing and patients. Both audit and billing landed with prefix `000004`; the runner keys applied versions by complete filename, so retain these already-merged names. Member B's consultation draft uses `000006`; signing and append-only addenda use `000007`; explicit clinician assignment uses `000008`. CLN-01 proposes `000009` for care plans, ordered stage snapshots and decision history; A must confirm this allocation before integration. Recheck the latest `dev` before assigning another number. Coordinate numbers across owners and never edit/rename an applied migration. Review backup/restore before destructive changes; there is deliberately no automatic down migration.
+## Current Migration Sequence (`000001`–`000019`)
 
-The schema contains identity, role, server-session, throttle and audit storage. Optional session behavior and the transactional audit writer are implemented; audit UPDATE/DELETE/TRUNCATE operations are rejected by database triggers. The audit reader requires an explicit authorization adapter; AUTH-03 still supplies shared role/record protection. No credentials are seeded automatically; `cmd/seedstaff` requires explicit synthetic development input. `btree_gist` is enabled for future scheduling exclusion constraints.
+20 forward-only `.up.sql` files create all **28 application tables**, `btree_gist` scheduling exclusions, immutability triggers, and performance indexes across all six modules. See [`docs/database.md`](../../docs/database.md) for the complete entity-relationship diagram, full migration table, and trigger summary.
 
-The billing schema exists; its permissions still await AUTH-03. The patient schema is drafted in `000005_patients.up.sql` under provisional DEC02 rules; A must confirm its number before integration and C must review its fields/identity constraint. Billing currently has an unconstrained `invoices.patient_id`; E/A must add its patient foreign key in a new follow-up migration after the patient table is integrated. Consultation draft/signing schemas are in `000006`/proposed `000007`; clinical routes still await assignment rules. Scheduling and stock schemas remain pending agreed field rules. Use `timestamptz` for event times, PostgreSQL `date` for expiry, integer minor units for LKR, and `numeric` with an agreed decimal scale for grams. Enforce half-open booking intervals and uniqueness for retries in their module migrations. Every new migration is applied by the generic PostgreSQL fixture and fresh/repeat migration tests in CI.
+- **Legacy dual `000004` prefix:** Both `000004_audit_integrity.up.sql` and `000004_billing.up.sql` were merged early under prefix `000004`. `migrate.go` keys `schema_migrations` by full path and explicitly allowlists only this legacy pair while rejecting any new duplicate six-digit prefix (`migrate_test.go`). Never rename or edit an applied migration.
+- **Next migration number:** Start new schema changes at `000020_<description>.up.sql` after checking the latest `dev` branch.
+
+## Authoring Rules
+
+1. **Forward-only:** There is deliberately no automatic down migration; fix forward after reviewing backup/restore procedures.
+2. **Non-superuser safe:** Pilot and CI migrations run as a non-superuser schema owner (`ayurflow_migrator`). Do not add `CREATE EXTENSION` statements unless the extension (`btree_gist`) is pre-provisioned by the DBA.
+3. **Update runtime grants:** Whenever a new table or sequence is added, update [`deploy/runtime-grants.sql`](../../deploy/runtime-grants.sql) and [`runtime_grants_integration_test.go`](runtime_grants_integration_test.go) in the same PR.
+4. **Data types:** Use `timestamptz` (UTC) for instants, `date` for expiry dates, `BIGINT` minor units for LKR money, and fixed-precision `NUMERIC(..., 3)` for botanical grams.
+5. **No automatic credentials:** Migrations never seed default staff accounts; use [`seeds/README.md`](seeds/README.md) (`cmd/seedstaff`) for isolated development fixtures only.
+
+## Verification
+
+Every PR runs fresh migration, repeat idempotency, immutability trigger, and least-privilege runtime-grant checks against PostgreSQL `17.11` in CI (`integration` and `clean-start` jobs). Run locally against a disposable database:
+
+```powershell
+Set-Location backend
+$env:TEST_DATABASE_URL = 'postgres://ayurflow_test:password@127.0.0.1:5432/ayurflow_test?sslmode=disable'
+go test -race -tags=integration -count=1 ./db/...
+```
