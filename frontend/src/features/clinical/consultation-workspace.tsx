@@ -100,6 +100,7 @@ export default function ConsultationWorkspace({ preview = false, initialPatientI
 
   async function openPatient(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const id = patientInput.trim();
     if (!validPatientId(id)) {
       setNotice({ tone: "error", text: "Enter a valid patient ID." });
@@ -144,6 +145,7 @@ export default function ConsultationWorkspace({ preview = false, initialPatientI
 
   async function saveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     if (!validClinicalText(draftText)) {
       setNotice({ tone: "error", text: "Enter a note of no more than 65,536 UTF-8 bytes." });
       document.getElementById("consultation-draft")?.focus();
@@ -200,6 +202,7 @@ export default function ConsultationWorkspace({ preview = false, initialPatientI
 
   async function saveCorrection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     if (!validCorrectionReason(reason) || !validClinicalText(correctionBody)) {
       setNotice({ tone: "error", text: "Enter a reason (up to 2,048 bytes) and correction (up to 65,536 bytes)." });
       document.getElementById(!validCorrectionReason(reason) ? "correction-reason" : "correction-body")?.focus();
@@ -232,7 +235,7 @@ export default function ConsultationWorkspace({ preview = false, initialPatientI
       {preview && <div className={styles.preview} role="status"><strong>Synthetic screen preview</strong><span>Preview actions use browser memory only. No clinical API or database is used.</span><Link href="/clinical">Live workspace</Link></div>}
       <header className={styles.heading}>
         <div><p className={styles.kicker}>Assigned patient {patientId ? `/ ${patientId}` : ""}</p><h1>{selected?.status === "signed" ? "Consultation" : creating || selected?.status === "draft" ? "Record the consultation" : "Consultations"}</h1><p>{selected?.status === "signed" ? "Signed originals remain intact; corrections are dated addenda." : "Record a consultation and keep its clinical history."}</p></div>
-        {selected?.status === "signed" && <button className={styles.headingAction} type="button" onClick={() => setShowCorrection(true)}>Add dated correction</button>}
+        {selected?.status === "signed" && <button className={styles.headingAction} type="button" onClick={() => { setShowCorrection(true); requestAnimationFrame(() => document.getElementById("correction-reason")?.focus()); }}>Add dated correction</button>}
       </header>
       <form className={styles.patientForm} onSubmit={(event) => { void openPatient(event); }}>
         <div><label htmlFor="consultation-patient-id">Patient ID</label><p>Enter a patient ID from an authorized clinical handoff.</p></div>
@@ -242,17 +245,6 @@ export default function ConsultationWorkspace({ preview = false, initialPatientI
       {notice && <p className={`${styles.notice} ${styles[notice.tone]}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.text}</p>}
       {patientId ? <p className={styles.context}>Patient ID <strong>{patientId}</strong> · Clinical text is available only after backend record checks.</p> : <p className={styles.context}>No patient opened. Clinical records stay hidden until access is checked.</p>}
       <div className={styles.columns}>
-        <section className={styles.listPanel} aria-labelledby="consultation-list-heading">
-          {selected?.status !== "signed" && <div className={styles.guidance}><Image src="/brand/botanical-admin.svg" alt="" width={72} height={100} /><h2>A durable clinical record</h2><p>Signing records your identity and the time, then locks the original note. Later corrections are added as dated addenda.</p><p>A consultation can be saved without creating a care plan.</p></div>}
-          <div className={styles.sectionHead}><h2 id="consultation-list-heading">Consultation history</h2><button type="button" onClick={() => { setCreating(true); setSelected(null); setDraftText(""); setConflicted(false); setNotice(null); }} disabled={!patientId || busy}>New draft</button></div>
-          {!patientId ? <p className={styles.empty}>Open a permitted patient to see consultations.</p> : records.length === 0 ? <p className={styles.empty}>No consultations are available for this patient. A draft does not require a care plan.</p> : (
-            <ul className={styles.list}>{records.map((item) => <li key={item.id}><button type="button" className={selected?.id === item.id ? styles.selected : ""} onClick={() => { void openConsultation(item.id); }} disabled={busy} aria-pressed={selected?.id === item.id}>
-              <span className={styles.listTop}><strong>{item.status === "signed" ? "Signed" : "Draft"}</strong><time>{formatColombo(item.signedAt ?? item.createdAt)}</time></span>
-              <span className={styles.recordId}>{item.id}</span>
-            </button></li>)}</ul>
-          )}
-          <p className={styles.hint}>History rows show status and dates only. Clinical text stays in authorized detail.</p>
-        </section>
         <section className={styles.detailPanel} aria-labelledby="consultation-detail-heading">
           {creating || selected?.status === "draft" ? <>
             <div className={styles.sectionHead}><div><h2 id="consultation-detail-heading">Consultation note</h2></div><span className={styles.badge}>Draft</span></div>
@@ -278,6 +270,17 @@ export default function ConsultationWorkspace({ preview = false, initialPatientI
               <div className={styles.actions}><button type="submit" disabled={busy || conflicted}>{busy ? "Saving…" : "Add dated correction"}</button>{conflicted && <button className={styles.secondary} type="button" onClick={() => { void openConsultation(selected.id); }} disabled={busy}>Reload record</button>}</div>
             </form>}
           </> : <div><h2 id="consultation-detail-heading">Select a consultation</h2><p className={styles.empty}>Choose a history entry or start a draft. Signed text is never shown in the list.</p></div>}
+        </section>
+        <section className={styles.listPanel} aria-labelledby="consultation-list-heading">
+          {selected?.status !== "signed" && <div className={styles.guidance}><Image src="/brand/botanical-admin.svg" alt="" width={72} height={100} /><h2>A durable clinical record</h2><p>Signing records your identity and the time, then locks the original note. Later corrections are added as dated addenda.</p><p>A consultation can be saved without creating a care plan.</p></div>}
+          <div className={styles.sectionHead}><h2 id="consultation-list-heading">Consultation history</h2><button type="button" onClick={() => { setCreating(true); setSelected(null); setDraftText(""); setConflicted(false); setNotice(null); }} disabled={!patientId || busy}>New draft</button></div>
+          {!patientId ? <p className={styles.empty}>Open a permitted patient to see consultations.</p> : records.length === 0 ? <p className={styles.empty}>No consultations are available for this patient. A draft does not require a care plan.</p> : (
+            <ul className={styles.list}>{records.map((item) => <li key={item.id}><button type="button" className={selected?.id === item.id ? styles.selected : ""} onClick={() => { void openConsultation(item.id); }} disabled={busy} aria-pressed={selected?.id === item.id}>
+              <span className={styles.listTop}><strong>{item.status === "signed" ? "Signed" : "Draft"}</strong><time>{formatColombo(item.signedAt ?? item.createdAt)}</time></span>
+              <span className={styles.recordId}>{item.id}</span>
+            </button></li>)}</ul>
+          )}
+          <p className={styles.hint}>History rows show status and dates only. Clinical text stays in authorized detail.</p>
         </section>
       </div>
     </div>

@@ -8,10 +8,19 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var ErrAssignmentConflict = errors.New("consultations: active assignment already exists")
+
+func canonicalUUID(value string) string {
+	var id pgtype.UUID
+	if id.Scan(value) != nil || !id.Valid || id.Bytes == [16]byte{} {
+		return ""
+	}
+	return id.String()
+}
 
 // AssignmentService lets an active administrator manage patient/clinician links
 // without granting that administrator access to consultation bodies.
@@ -27,6 +36,10 @@ func (s *AssignmentService) Grant(ctx context.Context, actor, patientID, clinici
 	}
 	if !validUUID(patientID) || !validUUID(clinicianID) {
 		return "", ErrNotFound
+	}
+	// Prevent administrators from self-assigning clinical access to any patient.
+	if canonicalUUID(actor) == canonicalUUID(clinicianID) {
+		return "", ErrForbidden
 	}
 	if s == nil || s.pool == nil {
 		return "", ErrForbidden

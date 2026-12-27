@@ -142,9 +142,17 @@ func (s *Service) Get(ctx context.Context, actor, id string) (Patient, error) {
 	return patient, err
 }
 
-// Search returns at most 25 visible summaries. It scans candidates in bounded
-// batches and checks access before adding each result; no total or hidden ID is
-// returned. More precise queries are needed when over 25 records match.
+type searchCoversReadPolicy interface {
+	SearchCoversRead() bool
+}
+
+func escapeLikePattern(value string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(value)
+}
+
+// Search returns at most 25 visible summaries. It fetches candidate patient and
+// identity rows in a single statement per batch, avoiding N+1 read queries.
 func (s *Service) Search(ctx context.Context, actor, query string) ([]Patient, error) {
 	query = strings.TrimSpace(query)
 	if !validUUID(actor) || query == "" || len(query) > 128 {
@@ -158,58 +166,79 @@ func (s *Service) Search(ctx context.Context, actor, query string) ([]Patient, e
 	if strings.HasPrefix(strings.ToUpper(query), "AYUR-PT-") {
 		registryNumber, _ = strconv.ParseInt(query[len("AYUR-PT-"):], 10, 64)
 	}
+	searchCoversRead := false
+	if policy, ok := s.access.(searchCoversReadPolicy); ok && policy.SearchCoversRead() {
+		searchCoversRead = true
+	}
+	likeContains := "%" + escapeLikePattern(strings.ToLower(query)) + "%"
+	exactUUID := validUUID(query)
 	items := make([]Patient, 0, 25)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.access.CanSearch(ctx, tx, actor); err != nil {
 			return err
 		}
 		lastID := "00000000-0000-0000-0000-000000000000"
+		batchLimit := 100
+		if searchCoversRead {
+			batchLimit = 25
+		}
 		for len(items) < 25 {
-			rows, err := tx.Query(ctx, `SELECT p.id::text FROM patients p
-				LEFT JOIN patient_identities i ON i.patient_id = p.id
-				WHERE p.id > $3::uuid AND
-				 (p.id::text = $1 OR strpos(lower(p.display_name), lower($1)) > 0
-				 OR strpos(lower(coalesce(p.phone, '')), lower($1)) > 0
-				 OR i.canonical_value = $2 OR p.registry_number = $4)
-				ORDER BY p.id LIMIT 100`, query, canonical, lastID, registryNumber)
+			var rows pgx.Rows
+			var err error
+			switch {
+			case exactUUID:
+				rows, err = tx.Query(ctx, `SELECT `+patientSelectColumns+`
+					FROM patients p LEFT JOIN patient_identities i ON i.patient_id = p.id
+					WHERE p.id = $1::uuid AND p.id > $2::uuid
+					ORDER BY p.id LIMIT $3`, query, lastID, batchLimit)
+			case registryNumber > 0:
+				rows, err = tx.Query(ctx, `SELECT `+patientSelectColumns+`
+					FROM patients p LEFT JOIN patient_identities i ON i.patient_id = p.id
+					WHERE p.registry_number = $1 AND p.id > $2::uuid
+					ORDER BY p.id LIMIT $3`, registryNumber, lastID, batchLimit)
+			default:
+				rows, err = tx.Query(ctx, `SELECT `+patientSelectColumns+`
+					FROM patients p LEFT JOIN patient_identities i ON i.patient_id = p.id
+					WHERE p.id > $3::uuid AND (
+						lower(p.display_name) LIKE $1 ESCAPE '\'
+						OR lower(coalesce(p.phone, '')) LIKE $1 ESCAPE '\'
+						OR ($2 <> '' AND i.canonical_value = $2)
+					)
+					ORDER BY p.id LIMIT $4`, likeContains, canonical, lastID, batchLimit)
+			}
 			if err != nil {
 				return err
 			}
-			ids := make([]string, 0, 100)
+			candidates := make([]Patient, 0, batchLimit)
 			for rows.Next() {
-				var id string
-				if err := rows.Scan(&id); err != nil {
+				patient, scanErr := scanPatientRow(rows)
+				if scanErr != nil {
 					rows.Close()
-					return err
+					return scanErr
 				}
-				ids = append(ids, id)
+				candidates = append(candidates, patient)
 			}
 			err = rows.Err()
 			rows.Close()
 			if err != nil {
 				return err
 			}
-			for _, id := range ids {
-				lastID = id
-				if err := s.access.CanRead(ctx, tx, actor, id); err != nil {
-					if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
-						continue
+			for _, patient := range candidates {
+				lastID = patient.ID
+				if !searchCoversRead {
+					if err := s.access.CanRead(ctx, tx, actor, patient.ID); err != nil {
+						if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
+							continue
+						}
+						return err
 					}
-					return err
-				}
-				patient, err := readPatient(ctx, tx, id)
-				if errors.Is(err, ErrNotFound) {
-					continue
-				}
-				if err != nil {
-					return err
 				}
 				items = append(items, patient)
 				if len(items) == 25 {
 					break
 				}
 			}
-			if len(ids) < 100 {
+			if len(candidates) < batchLimit {
 				break
 			}
 		}

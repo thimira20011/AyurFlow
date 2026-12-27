@@ -321,10 +321,10 @@ func (r *Repository) computeSummaryTotals(ctx context.Context, tx pgx.Tx, itemID
 	var eligibleGrams, blockedGrams, expiredGrams, unknownGrams string
 	err := tx.QueryRow(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NOT NULL AND expires_at >= $2::date AND remaining_grams > 0 THEN remaining_grams ELSE 0 END), 0.000)::numeric(12,3)::text,
-			COALESCE(SUM(CASE WHEN blocked THEN remaining_grams ELSE 0 END), 0.000)::numeric(12,3)::text,
-			COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NOT NULL AND expires_at < $2::date THEN remaining_grams ELSE 0 END), 0.000)::numeric(12,3)::text,
-			COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NULL THEN remaining_grams ELSE 0 END), 0.000)::numeric(12,3)::text
+			COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NOT NULL AND expires_at >= $2::date AND remaining_grams > 0 THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+			COALESCE(SUM(CASE WHEN blocked THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+			COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NOT NULL AND expires_at < $2::date THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text,
+			COALESCE(SUM(CASE WHEN NOT blocked AND expires_at IS NULL THEN remaining_grams ELSE 0 END), 0.000)::numeric(18,3)::text
 		FROM stock_batches
 		WHERE ($1 = '' OR item_id = NULLIF($1, '')::uuid)`,
 		itemID, colomboDate,

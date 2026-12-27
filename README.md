@@ -42,7 +42,7 @@ The default stack runs over loopback HTTP with staff authentication disabled. To
 
 ### Run Go and Next.js directly
 
-Use Go **1.27.4**, Node.js **22.23.2**, and npm **10.9.8**, as pinned in [`backend/go.mod`](backend/go.mod), [`.nvmrc`](.nvmrc), and [`frontend/package.json`](frontend/package.json). Start PostgreSQL with `docker compose up -d db` after creating `.env`, then run the API and frontend in separate terminals.
+Use Go **1.27.5**, Node.js **22.23.2**, and npm **10.9.8**, as pinned in [`backend/go.mod`](backend/go.mod), [`.nvmrc`](.nvmrc), and [`frontend/package.json`](frontend/package.json). Start PostgreSQL with `docker compose up -d db` after creating `.env`, then run the API and frontend in separate terminals.
 
 **API** · From the repository root. Match the URL to the database settings in your local `.env`.
 

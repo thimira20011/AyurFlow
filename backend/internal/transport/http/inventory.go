@@ -135,7 +135,7 @@ func inventoryError(c *gin.Context, err error) {
 	case errors.Is(err, inventory.ErrConflict):
 		c.JSON(http.StatusConflict, failure("conflict", "The inventory request conflicts with existing state."))
 	case errors.Is(err, inventory.ErrValidation):
-		c.JSON(http.StatusUnprocessableEntity, failure("unprocessable_entity", "The inventory request is invalid."))
+		c.JSON(http.StatusUnprocessableEntity, failure("validation_failed", "The inventory request is invalid."))
 	default:
 		c.JSON(http.StatusServiceUnavailable, failure("unavailable", "Inventory service is unavailable."))
 	}

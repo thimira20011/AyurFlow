@@ -255,32 +255,47 @@ func (s *Service) ListRecipes(ctx context.Context, actor string) ([]Recipe, erro
 		if _, err := s.requireRole(ctx, tx, actor, "dispensary", "clinician", "report_reader"); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id::text FROM recipes WHERE active ORDER BY display_name,id LIMIT 100`)
+		rows, err := tx.Query(ctx, `SELECT id::text,code,display_name,base_yield_grams::text,version,active
+			FROM recipes WHERE active ORDER BY display_name,id LIMIT 100`)
 		if err != nil {
 			return err
 		}
+		byID := make(map[string]int)
 		var ids []string
 		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
+			var item Recipe
+			item.Ingredients = []RecipeIngredient{}
+			if err := rows.Scan(&item.ID, &item.Code, &item.DisplayName, &item.BaseYieldGrams, &item.Version, &item.Active); err != nil {
 				rows.Close()
 				return err
 			}
-			ids = append(ids, id)
+			byID[item.ID] = len(result)
+			ids = append(ids, item.ID)
+			result = append(result, item)
 		}
 		err = rows.Err()
 		rows.Close()
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		ingRows, err := tx.Query(ctx, `SELECT i.recipe_id::text,i.item_id::text,b.code,b.display_name,i.quantity_grams::text
+			FROM recipe_ingredients i JOIN botanical_items b ON b.id=i.item_id
+			WHERE i.recipe_id = ANY($1::uuid[]) ORDER BY i.recipe_id, b.code`, ids)
 		if err != nil {
 			return err
 		}
-		for _, id := range ids {
-			item, err := recipeTx(ctx, tx, id)
-			if err != nil {
+		defer ingRows.Close()
+		for ingRows.Next() {
+			var recipeID string
+			var ing RecipeIngredient
+			if err := ingRows.Scan(&recipeID, &ing.ItemID, &ing.ItemCode, &ing.ItemDisplayName, &ing.QuantityGrams); err != nil {
 				return err
 			}
-			result = append(result, item)
+			if idx, ok := byID[recipeID]; ok {
+				result[idx].Ingredients = append(result[idx].Ingredients, ing)
+			}
 		}
-		return nil
+		return ingRows.Err()
 	})
 	return result, err
 }
@@ -396,7 +411,7 @@ func (s *Service) SavePreparation(ctx context.Context, actor string, req SavePre
 		var status, planStatus, stageStatus string
 		if err := tx.QueryRow(ctx, `SELECT t.status,p.status,s.status FROM therapy_sessions t
 			JOIN care_plans p ON p.id=t.plan_id JOIN plan_stages s ON s.id=t.stage_id
-			WHERE t.id=$1 AND t.patient_id=$2 FOR SHARE OF p,s`, session, patient).Scan(&status, &planStatus, &stageStatus); errors.Is(err, pgx.ErrNoRows) {
+			WHERE t.id=$1 AND t.patient_id=$2 FOR SHARE OF p,s,t`, session, patient).Scan(&status, &planStatus, &stageStatus); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
 			return err
@@ -415,22 +430,22 @@ func (s *Service) SavePreparation(ctx context.Context, actor string, req SavePre
 		if err != nil {
 			return err
 		}
-		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO preparations(patient_id,session_id,recipe_id,recipe_version,target_yield_grams,prepared_by)
-			VALUES ($1,$2,$3,$4,$5::numeric,$6) RETURNING id::text`, patient, session, recipe, version, FormatMilligramsToGrams(target), actor).Scan(&id); err != nil {
-			return preparationDBError(err)
-		}
-		rows, err := tx.Query(ctx, `SELECT i.item_id::text,b.code,b.display_name,i.quantity_grams::text FROM recipe_ingredients i
-			JOIN botanical_items b ON b.id=i.item_id WHERE i.recipe_id=$1 ORDER BY i.item_id`, recipe)
+		rows, err := tx.Query(ctx, `SELECT i.item_id::text,b.code,b.display_name,i.quantity_grams::text,b.active FROM recipe_ingredients i
+			JOIN botanical_items b ON b.id=i.item_id WHERE i.recipe_id=$1 ORDER BY i.item_id FOR SHARE OF b`, recipe)
 		if err != nil {
 			return err
 		}
 		var ingredients []RecipeIngredient
+		hasInactive := false
 		for rows.Next() {
 			var item RecipeIngredient
-			if err := rows.Scan(&item.ItemID, &item.ItemCode, &item.ItemDisplayName, &item.QuantityGrams); err != nil {
+			var active bool
+			if err := rows.Scan(&item.ItemID, &item.ItemCode, &item.ItemDisplayName, &item.QuantityGrams, &active); err != nil {
 				rows.Close()
 				return err
+			}
+			if !active {
+				hasInactive = true
 			}
 			ingredients = append(ingredients, item)
 		}
@@ -439,8 +454,13 @@ func (s *Service) SavePreparation(ctx context.Context, actor string, req SavePre
 		if err != nil {
 			return err
 		}
-		if len(ingredients) == 0 {
+		if len(ingredients) == 0 || hasInactive {
 			return ErrConflict
+		}
+		var id string
+		if err := tx.QueryRow(ctx, `INSERT INTO preparations(patient_id,session_id,recipe_id,recipe_version,target_yield_grams,prepared_by)
+			VALUES ($1,$2,$3,$4,$5::numeric,$6) RETURNING id::text`, patient, session, recipe, version, FormatMilligramsToGrams(target), actor).Scan(&id); err != nil {
+			return preparationDBError(err)
 		}
 		for _, item := range ingredients {
 			baseQuantity, err := ParseGramsToMilligrams(item.QuantityGrams, false)
@@ -518,7 +538,9 @@ func (s *Service) ListPreparationsFiltered(ctx context.Context, actor string, fi
 		if _, err := s.requireRole(ctx, tx, actor, "dispensary"); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id::text FROM preparations
+		rows, err := tx.Query(ctx, `SELECT id::text,patient_id::text,session_id::text,recipe_id::text,recipe_version,
+			target_yield_grams::text,status,prepared_by::text,prepared_at,consumed_by::text,consumed_at,operation_id::text
+			FROM preparations
 			WHERE patient_id=$1
 			  AND ($2::uuid IS NULL OR session_id=$2::uuid)
 			  AND ($3::text IS NULL OR status=$3::text)
@@ -526,28 +548,62 @@ func (s *Service) ListPreparationsFiltered(ctx context.Context, actor string, fi
 		if err != nil {
 			return err
 		}
+		byID := make(map[string]int)
 		var ids []string
 		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
+			out := Preparation{Snapshot: []SnapshotItem{}, Consumptions: []Consumption{}}
+			if err := rows.Scan(&out.ID, &out.PatientID, &out.SessionID, &out.RecipeID, &out.RecipeVersion,
+				&out.TargetYieldGrams, &out.Status, &out.PreparedBy, &out.PreparedAt, &out.ConsumedBy, &out.ConsumedAt, &out.OperationID); err != nil {
 				rows.Close()
 				return err
 			}
-			ids = append(ids, id)
+			byID[out.ID] = len(result)
+			ids = append(ids, out.ID)
+			result = append(result, out)
 		}
 		err = rows.Err()
 		rows.Close()
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		snapRows, err := tx.Query(ctx, `SELECT preparation_id::text,item_id::text,item_code,item_display_name,base_quantity_grams::text,required_grams::text
+			FROM preparation_snapshot_items WHERE preparation_id = ANY($1::uuid[]) ORDER BY preparation_id, item_code`, ids)
 		if err != nil {
 			return err
 		}
-		for _, id := range ids {
-			item, err := preparationTx(ctx, tx, id)
-			if err != nil {
+		for snapRows.Next() {
+			var prepID string
+			var item SnapshotItem
+			if err := snapRows.Scan(&prepID, &item.ItemID, &item.ItemCode, &item.ItemDisplayName, &item.BaseQuantityGrams, &item.RequiredGrams); err != nil {
+				snapRows.Close()
 				return err
 			}
-			result = append(result, item)
+			if idx, ok := byID[prepID]; ok {
+				result[idx].Snapshot = append(result[idx].Snapshot, item)
+			}
 		}
-		return nil
+		err = snapRows.Err()
+		snapRows.Close()
+		if err != nil {
+			return err
+		}
+		consRows, err := tx.Query(ctx, `SELECT preparation_id::text,batch_id::text,item_id::text,quantity_grams::text,confirmed_at
+			FROM batch_consumptions WHERE preparation_id = ANY($1::uuid[]) ORDER BY preparation_id, batch_id`, ids)
+		if err != nil {
+			return err
+		}
+		defer consRows.Close()
+		for consRows.Next() {
+			var prepID string
+			var item Consumption
+			if err := consRows.Scan(&prepID, &item.BatchID, &item.ItemID, &item.QuantityGrams, &item.ConfirmedAt); err != nil {
+				return err
+			}
+			if idx, ok := byID[prepID]; ok {
+				result[idx].Consumptions = append(result[idx].Consumptions, item)
+			}
+		}
+		return consRows.Err()
 	})
 	return result, err
 }

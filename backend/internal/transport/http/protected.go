@@ -28,22 +28,17 @@ func RequireSession(service SessionAuthenticator, allowedOrigin string) gin.Hand
 		}
 		unsafe := c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead &&
 			c.Request.Method != http.MethodOptions
-		if c.GetHeader("Sec-Fetch-Site") == "cross-site" || (unsafe && !sameOrigin(c, allowedOrigin)) {
+		if isForeignFetchSite(c) || (unsafe && !sameOrigin(c, allowedOrigin)) {
 			c.AbortWithStatusJSON(http.StatusForbidden, failure("forbidden", "Request origin is not allowed."))
 			return
 		}
-		token, err := c.Cookie(sessionCookie)
-		count := 0
-		for _, cookie := range c.Request.Cookies() {
-			if cookie.Name == sessionCookie {
-				count++
-			}
-		}
-		if err != nil || token == "" || count != 1 {
+		token, ok := singleSessionCookie(c)
+		if !ok {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, failure("unauthenticated", "Sign in is required."))
 			return
 		}
 		var session auth.Session
+		var err error
 		if unsafe {
 			session, err = service.AuthenticateCSRF(c.Request.Context(), token, c.GetHeader("X-CSRF-Token"))
 		} else {

@@ -6,7 +6,7 @@ TASK-OPS-02. Owner A, reviewer F pending team assignment. SRS OPS-02 and NFR-05,
 
 On 5 November 2026, Member A selected private repository `thimira20011/AyurFlow-backups`, seven daily backups and a maximum encrypted archive size of 48 MiB. Member A (THIMIRA) holds the private decryption key and operates restores. The backup job receives only the corresponding public key. The selected SQL backup role is `ayurflow_backup`, a direct TLS-verified, read-only maintenance connection. `grants.sql` grants current and future objects created by the migration owner. Reapply/review it when another migration owner or schema is introduced.
 
-The private identity is stored outside the workspace at `C:\Users\THIMIRA\Documents\AyurFlow Backup Keys\identity.txt`, with Windows ACL access restricted to THIMIRA. Copy it into a protected password manager or offline device before relying on recovery. Keep that independent copy separate from backup storage. Losing all copies of this key makes the encrypted archives unrecoverable.
+The private identity is stored outside the workspace at `<operator-private-backup-dir>\identity.txt`, with local OS file permissions restricted to the backup operator account. Copy it into a protected password manager or offline device before relying on recovery. Keep that independent copy separate from backup storage. Losing all copies of this key makes the encrypted archives unrecoverable.
 
 ## Scheduled backup
 
@@ -46,7 +46,7 @@ Create a new empty database whose name begins with `ayurflow_restore_`, using th
 ```powershell
 $env:RESTORE_DATABASE_URL = '<isolated direct connection from your secret manager>'
 $env:RESTORE_CONFIRM_DATABASE = 'ayurflow_restore_rehearsal'
-$env:BACKUP_IDENTITY_FILE = 'C:\Users\THIMIRA\Documents\AyurFlow Backup Keys\identity.txt'
+$env:BACKUP_IDENTITY_FILE = '<operator-private-backup-dir>\identity.txt'
 node scripts/backups/restore.mjs backups/downloaded-backup backups/restore-evidence.json
 ```
 

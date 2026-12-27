@@ -4,7 +4,7 @@ import ConsultationWorkspace from "@/features/clinical/consultation-workspace";
 import HeritageShell from "@/features/clinical/heritage-shell";
 
 export const metadata: Metadata = {
-  title: "Synthetic Consultation Preview | AyurFlow",
+  title: "Synthetic Consultation Preview",
   description: "Development-only consultation screen preview.",
 };
 

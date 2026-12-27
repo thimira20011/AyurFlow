@@ -41,6 +41,9 @@ func Load() (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")
 	}
+	if err := validateDatabaseTLS(cfg.Environment, cfg.DatabaseURL); err != nil {
+		return Config{}, err
+	}
 	policy, err := loadAuthPolicy(os.Getenv)
 	if err != nil {
 		return Config{}, err
@@ -109,6 +112,32 @@ func loadAuthPolicy(getenv func(string) string) (AuthPolicy, error) {
 		Enabled: true, IdleTimeout: values[0], AbsoluteTimeout: values[1],
 		AttemptLimit: limit, AttemptWindow: values[2], BlockDuration: values[3], AllowedOrigin: origin,
 	}, nil
+}
+
+func validateDatabaseTLS(environment, rawURL string) error {
+	env := strings.ToLower(strings.TrimSpace(environment))
+	if env == "" || env == "development" || env == "test" {
+		return nil
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return errors.New("invalid DATABASE_URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "postgres" && scheme != "postgresql" {
+		return nil
+	}
+	host := strings.ToLower(parsed.Hostname())
+	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	isInternalService := host != "" && !strings.Contains(host, ".") && !strings.Contains(host, ":")
+	if env != "production" && (isLoopback || isInternalService) {
+		return nil
+	}
+	sslmode := strings.ToLower(strings.TrimSpace(parsed.Query().Get("sslmode")))
+	if sslmode != "verify-full" {
+		return errors.New("DATABASE_URL must set sslmode=verify-full outside local development")
+	}
+	return nil
 }
 
 func valueOrDefault(key, fallback string) string {

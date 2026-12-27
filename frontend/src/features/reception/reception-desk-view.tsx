@@ -1,12 +1,51 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { listSessions, type Session } from "@/features/scheduling/api";
 import styles from "./reception-desk.module.css";
 
+function todayClinicDate(): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Colombo", year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(new Date()).map(part => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 export function ReceptionDeskView() {
+  const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [scheduleUnavailable, setScheduleUnavailable] = useState(false);
+
   const today = new Intl.DateTimeFormat("en-GB", {
     weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Colombo",
   }).format(new Date());
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const start = new Date(`${todayClinicDate()}T00:00:00+05:30`);
+    const end = new Date(start.getTime() + 86_400_000);
+    listSessions(start.toISOString(), end.toISOString(), controller.signal).then(
+      result => {
+        if (!controller.signal.aborted) {
+          setSessions(result.items ?? []);
+          setScheduleUnavailable(false);
+        }
+      },
+      () => {
+        if (!controller.signal.aborted) {
+          setSessions(null);
+          setScheduleUnavailable(true);
+        }
+      },
+    );
+    return () => controller.abort();
+  }, []);
+
+  const booked = sessions?.filter(s => s.status === "booked").length ?? 0;
+  const inProgress = sessions?.filter(s => s.status === "in_progress").length ?? 0;
+  const completed = sessions?.filter(s => s.status === "completed").length ?? 0;
 
   return <div className={styles.page}>
     <header className={styles.heading}>
@@ -38,8 +77,16 @@ export function ReceptionDeskView() {
       </section>
       <section className={styles.card} aria-labelledby="schedule-title">
         <p className={styles.eyebrow}>TODAY&apos;S SCHEDULE</p>
-        <h2 id="schedule-title">Sessions are not available here yet</h2>
-        <p role="status">The reception overview is not connected to the scheduling service. Session counts, arrivals, and room use cannot be shown until that connection is ready.</p>
+        <h2 id="schedule-title">Clinic sessions today (Asia/Colombo)</h2>
+        {scheduleUnavailable ? (
+          <p role="status">Today&apos;s schedule could not be loaded right now. Open the scheduling workspace to refresh room and therapist bookings.</p>
+        ) : sessions === null ? (
+          <p role="status">Loading today&apos;s booked sessions…</p>
+        ) : sessions.length === 0 ? (
+          <p role="status">No sessions are booked for today yet. Use the scheduling area to check availability and book eligible patients.</p>
+        ) : (
+          <p role="status">{booked} booked · {inProgress} in progress · {completed} completed today. Clinical delivery observations remain hidden from reception.</p>
+        )}
         <div className={styles.actions}><Link className={styles.secondary} href="/scheduling">Open scheduling area</Link></div>
       </section>
     </div>

@@ -3,7 +3,7 @@ import ConsultationWorkspace from "@/features/clinical/consultation-workspace";
 import HeritageShell from "@/features/clinical/heritage-shell";
 
 export const metadata: Metadata = {
-  title: "Consultations | AyurFlow",
+  title: "Consultations",
   description: "Review permitted consultation drafts and signed history.",
 };
 

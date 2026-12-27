@@ -627,14 +627,19 @@ func TestTaskINV03ImmutablePreparationSnapshots(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE care_plans SET status='active' WHERE patient_id=$1`, patient); err != nil {
 		t.Fatalf("restore plan active: %v", err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE therapy_sessions
-		SET status='cancelled', started_at=NULL, completed_at=NULL, cancelled_at=clock_timestamp(), cancellation_reason='Synthetic cancelled session'
-		WHERE id=$1`, session); err != nil {
-		t.Fatalf("cancel session: %v", err)
+	// Started (in_progress) sessions cannot revert to cancelled; create and cancel a separate booked session.
+	var cancelledSession string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO therapy_sessions(patient_id,plan_id,stage_id,room_id,therapist_id,starts_at,ends_at,created_by,updated_by)
+		SELECT patient_id,plan_id,stage_id,room_id,therapist_id,starts_at + interval '3 hours',ends_at + interval '3 hours',created_by,updated_by
+		FROM therapy_sessions WHERE id=$1 RETURNING id::text`, session).Scan(&cancelledSession); err != nil {
+		t.Fatalf("insert booked session to cancel: %v", err)
+	}
+	if _, err := scheduling.NewService(pool).Cancel(t.Context(), reception, cancelledSession, "Synthetic cancelled session"); err != nil {
+		t.Fatalf("cancel booked session: %v", err)
 	}
 	if _, err := svc.SavePreparation(t.Context(), dispensary, inventory.SavePreparationRequest{
 		PatientID:        patient,
-		SessionID:        session,
+		SessionID:        cancelledSession,
 		RecipeID:         recipe.ID,
 		TargetYieldGrams: "100.000",
 	}); !errors.Is(err, inventory.ErrConflict) {

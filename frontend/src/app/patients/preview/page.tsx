@@ -4,7 +4,7 @@ import PatientWorkspace from "@/features/patients/patient-workspace";
 import HeritageShell from "@/features/clinical/heritage-shell";
 
 export const metadata: Metadata = {
-  title: "Patient Screen Preview | AyurFlow",
+  title: "Patient Screen Preview",
   description: "Synthetic development preview of patient screens.",
 };
 

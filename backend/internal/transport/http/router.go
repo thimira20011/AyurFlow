@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -24,8 +25,14 @@ type APIError struct {
 
 func NewRouter(db DatabaseChecker, authRoutes ...AuthRoutes) *gin.Engine {
 	router := gin.New()
+	router.Use(securityHeaders())
+	router.Use(safeMetadataLogger())
 	// Recovery must not print request headers, cookies or clinical payloads.
 	router.Use(gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) {
+		slog.Error("http request panic recovered",
+			"method", c.Request.Method,
+			"route", c.FullPath(),
+		)
 		c.AbortWithStatusJSON(http.StatusInternalServerError, failure("internal_error", "The request could not be completed."))
 	}))
 	router.Use(requestDeadline(requestTimeout))
@@ -86,4 +93,35 @@ func NewRouter(db DatabaseChecker, authRoutes ...AuthRoutes) *gin.Engine {
 
 func failure(code, message string) ErrorResponse {
 	return ErrorResponse{Error: APIError{Code: code, Message: message}}
+}
+
+func securityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("Cache-Control", "no-store")
+		c.Next()
+	}
+}
+
+// safeMetadataLogger logs only route pattern, HTTP status and latency for server
+// errors; it never inspects headers, cookies, query strings or request bodies.
+func safeMetadataLogger() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		started := time.Now()
+		c.Next()
+		status := c.Writer.Status()
+		if status >= http.StatusInternalServerError {
+			slog.Warn("http server error",
+				"method", c.Request.Method,
+				"route", c.FullPath(),
+				"status", status,
+				"latency_ms", time.Since(started).Milliseconds(),
+			)
+		}
+	}
 }

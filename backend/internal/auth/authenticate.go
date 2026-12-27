@@ -14,27 +14,33 @@ var ErrCSRF = errors.New("invalid csrf token")
 type lockedSession struct {
 	Session
 	csrfHash  []byte
+	lastSeen  time.Time
 	checkedAt time.Time
 }
 
 // Sample expiry time after database waits, while the session/account locks are held.
-func (s *Service) lockSession(ctx context.Context, tx pgx.Tx, hash [32]byte) (lockedSession, error) {
+func (s *Service) lockSessionMode(ctx context.Context, tx pgx.Tx, hash [32]byte, forUpdate bool) (lockedSession, error) {
 	var state lockedSession
-	var lastSeen time.Time
+	lockClause := "FOR SHARE OF sess"
+	if forUpdate {
+		lockClause = "FOR UPDATE OF sess"
+	}
 	// Materialization takes the account lock before the session lock, matching disable.
 	err := tx.QueryRow(ctx, `WITH locked_staff AS MATERIALIZED (
 		SELECT staff.id FROM staff_accounts staff
 		JOIN staff_sessions candidate ON candidate.staff_id=staff.id
 		WHERE candidate.token_hash=$1 AND staff.active FOR SHARE OF staff
 	)
-	SELECT staff.id::text, sess.expires_at, sess.csrf_token_hash, sess.last_seen_at
+	SELECT staff.id::text, sess.expires_at, sess.csrf_token_hash, sess.last_seen_at,
+		COALESCE(ARRAY(SELECT role_code FROM staff_roles WHERE staff_id=staff.id ORDER BY role_code), '{}'::text[])
 		FROM locked_staff staff JOIN staff_sessions sess ON staff.id=sess.staff_id
 		WHERE sess.token_hash=$1 AND sess.revoked_at IS NULL
-		FOR UPDATE OF sess`, hash[:]).Scan(
+		`+lockClause, hash[:]).Scan(
 		&state.StaffID,
 		&state.ExpiresAt,
 		&state.csrfHash,
-		&lastSeen,
+		&state.lastSeen,
+		&state.Roles,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return lockedSession{}, ErrSession
@@ -42,9 +48,12 @@ func (s *Service) lockSession(ctx context.Context, tx pgx.Tx, hash [32]byte) (lo
 	if err != nil {
 		return lockedSession{}, err
 	}
+	if state.Roles == nil {
+		state.Roles = []string{}
+	}
 	state.checkedAt = s.clock().UTC()
 	absoluteExpired := !state.checkedAt.Before(state.ExpiresAt)
-	idleExpired := !state.checkedAt.Before(lastSeen.Add(s.policy.IdleTimeout))
+	idleExpired := !state.checkedAt.Before(state.lastSeen.Add(s.policy.IdleTimeout))
 	if absoluteExpired || idleExpired {
 		return lockedSession{}, ErrSession
 	}
@@ -69,7 +78,7 @@ func (s *Service) authenticate(ctx context.Context, token, csrf string, requireC
 	}
 	var session Session
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		state, err := s.lockSession(ctx, tx, hash)
+		state, err := s.lockSessionMode(ctx, tx, hash, false)
 		if err != nil {
 			return err
 		}
@@ -80,16 +89,14 @@ func (s *Service) authenticate(ctx context.Context, token, csrf string, requireC
 				return ErrCSRF
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT role_code FROM staff_roles WHERE staff_id=$1 ORDER BY role_code`, session.StaffID)
-		if err != nil {
+		// Debounce idle timestamp writes to avoid per-GET WAL contention while
+		// preserving accuracy well within IdleTimeout.
+		refreshInterval := min(s.policy.IdleTimeout/10, 30*time.Second)
+		if refreshInterval <= 0 || state.checkedAt.Sub(state.lastSeen) >= refreshInterval {
+			_, err = tx.Exec(ctx, `UPDATE staff_sessions SET last_seen_at=$2 WHERE token_hash=$1`, hash[:], state.checkedAt)
 			return err
 		}
-		session.Roles, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE staff_sessions SET last_seen_at=$2 WHERE token_hash=$1`, hash[:], state.checkedAt)
-		return err
+		return nil
 	})
 	if err != nil {
 		return Session{}, err

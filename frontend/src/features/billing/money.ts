@@ -7,6 +7,8 @@ export function parseLKRMinor(value: string): number | null {
 }
 
 export function toLKRInput(minor: number): string {
-  const digits = String(minor).padStart(3, "0");
-  return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+  if (!Number.isSafeInteger(minor)) return "0.00";
+  const sign = minor < 0 ? "-" : "";
+  const digits = String(Math.abs(minor)).padStart(3, "0");
+  return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 }

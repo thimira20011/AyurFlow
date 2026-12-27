@@ -73,6 +73,13 @@ func TestPilotRuntimePrivilegesIntegration(t *testing.T) {
 		{name: "delete therapy session", sql: "DELETE FROM therapy_sessions", denied: true},
 		{name: "delete consumption", sql: "DELETE FROM batch_consumptions", denied: true},
 		{name: "rewrite preparation snapshot", sql: "UPDATE preparation_snapshot_items SET required_grams=1", denied: true},
+		{name: "delete patient", sql: "DELETE FROM patients", denied: true},
+		{name: "delete consultation", sql: "DELETE FROM consultations", denied: true},
+		{name: "rewrite addendum", sql: "UPDATE consultation_addenda SET body='tampered'", denied: true},
+		{name: "delete addendum", sql: "DELETE FROM consultation_addenda", denied: true},
+		{name: "delete invoice", sql: "DELETE FROM invoices", denied: true},
+		{name: "rewrite receipt", sql: "UPDATE receipts SET amount_minor=1", denied: true},
+		{name: "delete receipt", sql: "DELETE FROM receipts", denied: true},
 		{name: "reset patient registry", sql: "ALTER SEQUENCE patient_registry_numbers RESTART", denied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

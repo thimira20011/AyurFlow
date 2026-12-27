@@ -180,10 +180,16 @@ func (r *Repository) AddInvoiceItem(ctx context.Context, tx pgx.Tx, invoiceID, d
 
 // RemoveInvoiceItem deletes a line item by ID. Service checks draft status first.
 func (r *Repository) RemoveInvoiceItem(ctx context.Context, tx pgx.Tx, itemID, invoiceID string) error {
-	_, err := tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		DELETE FROM invoice_items WHERE id = $1 AND invoice_id = $2`,
 		itemID, invoiceID)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SumInvoiceItems computes the total for all lines of an invoice.
@@ -224,7 +230,7 @@ func (r *Repository) FindReceiptByOperationID(ctx context.Context, tx pgx.Tx, op
 // LockReceiptOperation serializes retries across all invoices before invoice-row
 // locking. A hash collision only serializes unrelated operations; it grants no access.
 func (r *Repository) LockReceiptOperation(ctx context.Context, tx pgx.Tx, operationID string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 771204))`, operationID)
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(5109004, hashtext($1))`, operationID)
 	return err
 }
 
@@ -270,7 +276,7 @@ func (r *Repository) ListReceipts(ctx context.Context, tx pgx.Tx, invoiceID stri
 		return nil, err
 	}
 	defer rows.Close()
-	var recs []Receipt
+	recs := []Receipt{}
 	for rows.Next() {
 		var rec Receipt
 		if err := rows.Scan(
@@ -303,7 +309,8 @@ func (r *Repository) OutstandingInvoices(ctx context.Context, tx pgx.Tx) ([]Outs
 		WHERE i.status = 'issued'
 		GROUP BY i.id, i.patient_id, i.issued_at, i.total_minor_units
 		HAVING i.total_minor_units > COALESCE(SUM(rec.amount_minor), 0)
-		ORDER BY i.issued_at ASC, i.id ASC`)
+		ORDER BY i.issued_at ASC, i.id ASC
+		LIMIT 500`)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +351,7 @@ func (r *Repository) RecordAuditEvent(ctx context.Context, tx pgx.Tx, actorID, a
 // ---------------------------------------------------------------------------
 
 func scanInvoiceRows(rows pgx.Rows) ([]Invoice, error) {
-	var invoices []Invoice
+	invoices := []Invoice{}
 	for rows.Next() {
 		var inv Invoice
 		if err := rows.Scan(
@@ -360,7 +367,7 @@ func scanInvoiceRows(rows pgx.Rows) ([]Invoice, error) {
 }
 
 func scanItemRows(rows pgx.Rows) ([]InvoiceItem, error) {
-	var items []InvoiceItem
+	items := []InvoiceItem{}
 	for rows.Next() {
 		var item InvoiceItem
 		if err := rows.Scan(

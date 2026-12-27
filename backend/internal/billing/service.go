@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -571,8 +572,9 @@ func (s *Service) OutstandingReport(ctx context.Context, actorID string) (Outsta
 
 func validateAddItem(req AddItemRequest) error {
 	var errs []string
-	if strings.TrimSpace(req.Description) == "" {
-		errs = append(errs, "description is required")
+	desc := strings.TrimSpace(req.Description)
+	if desc == "" || !utf8.ValidString(desc) || utf8.RuneCountInString(desc) > 500 {
+		errs = append(errs, "description is required and must be at most 500 valid UTF-8 characters")
 	}
 	if req.Quantity <= 0 {
 		errs = append(errs, "quantity must be positive")
@@ -603,6 +605,9 @@ func validatePostReceipt(req PostReceiptRequest) error {
 	if req.PaymentMethod != "cash" && req.PaymentMethod != "direct_deposit" {
 		errs = append(errs, "paymentMethod must be 'cash' or 'direct_deposit'")
 	}
+	if !utf8.ValidString(req.Label) || utf8.RuneCountInString(strings.TrimSpace(req.Label)) > 200 {
+		errs = append(errs, "label must be at most 200 valid UTF-8 characters")
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%w: %s", ErrValidation, strings.Join(errs, "; "))
 	}
@@ -632,7 +637,7 @@ func (s *Service) checkRole(ctx context.Context, tx pgx.Tx, actorID string, allo
 	}
 	var exists bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM staff_roles WHERE staff_id=$1 AND role_code = ANY($2::text[])
+		SELECT 1 FROM staff_roles WHERE staff_id=$1 AND role_code = ANY($2::text[]) FOR SHARE
 	)`, canonical, allowedRoles).Scan(&exists)
 	if err != nil {
 		return err

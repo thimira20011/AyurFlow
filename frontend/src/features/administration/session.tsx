@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import styles from "./heritage.module.css";
-import { apiGet, apiMutation, APIRequestError, canOpenArea, login, sessionExpiredEvent, type StaffSession } from "@/lib/api-client";
+import { apiGet, apiMutation, APIRequestError, canOpenArea, isMutationInFlight, login, sessionExpiredEvent, type StaffSession } from "@/lib/api-client";
 
 type SessionContextValue = {
   session: StaffSession | null; loading: boolean; error: string;
@@ -30,7 +30,7 @@ export function StaffSessionProvider({ children }: { children: React.ReactNode }
   const router = useRouter();
   const syntheticPreview =
     process.env.NODE_ENV === "development" &&
-    (path === "/clinical/preview" || path === "/patients/preview");
+    (path === "/clinical/preview" || path === "/patients/preview" || path === "/inventory/preview");
   const publicPage =
     path === "/sign-in" ||
     path === "/sign-up" ||
@@ -64,9 +64,9 @@ export function StaffSessionProvider({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     let active = true;
-    const restore = () => { if (active) void refresh(); };
+    const restore = () => { if (active && !isMutationInFlight()) void refresh(); };
     const expired = () => { generation.current++; setSession(null); setLoading(false); setError("Your session ended. Sign in again."); };
-    restore();
+    if (active) void refresh();
     window.addEventListener("focus", restore);
     window.addEventListener(sessionExpiredEvent, expired);
     return () => { active = false; window.removeEventListener("focus", restore); window.removeEventListener(sessionExpiredEvent, expired); };
@@ -101,18 +101,18 @@ export function StaffSessionProvider({ children }: { children: React.ReactNode }
 
   let content = children;
   if (!publicPage) {
-    if (loading) content = <div className={`${styles.theme} ${styles.stateShell}`}><section role="status" className={styles.stateCard}><p className={styles.eyebrow}>STAFF WORKSPACE</p><h1>Checking your session…</h1></section></div>;
-    else if (!session) content = <div className={`${styles.theme} ${styles.stateShell}`}><section role="status" className={styles.stateCard} aria-labelledby="session-state-title">
+    if (loading) content = <main id="main" data-skip-target tabIndex={-1} className={`${styles.theme} ${styles.stateShell}`}><section role="status" className={styles.stateCard}><p className={styles.eyebrow}>STAFF WORKSPACE</p><h1>Checking your session…</h1></section></main>;
+    else if (!session) content = <main id="main" data-skip-target tabIndex={-1} className={`${styles.theme} ${styles.stateShell}`}><section role="status" className={styles.stateCard} aria-labelledby="session-state-title">
       <p className={styles.eyebrow}>STAFF SIGN-IN</p><h1 id="session-state-title">Sign in to continue.</h1>
       <p>{error === "Your session ended. Sign in again." ? "Your staff session has ended. Sign in again before continuing with protected records." : error || "Sign in before continuing with protected records."}</p>
       {error && error !== "Your session ended. Sign in again." && <button className={styles.secondary} onClick={() => void refresh()}>Retry session lookup</button>}
       <Link className={styles.primary} href="/sign-in">Return to sign-in</Link>
-    </section></div>;
-    else if (!canOpenArea(path, session.roles)) content = <div className={`${styles.theme} ${styles.stateShell}`}><section className={styles.stateCard} aria-labelledby="access-state-title">
+    </section></main>;
+    else if (!canOpenArea(path, session.roles)) content = <main id="main" data-skip-target tabIndex={-1} className={`${styles.theme} ${styles.stateShell}`}><section className={styles.stateCard} aria-labelledby="access-state-title">
       <p className={styles.eyebrow}>ACCESS RESTRICTED</p><h1 id="access-state-title">This record is not available to you.</h1>
       <p>Your account does not have permission for this record or action. Return to your workspace or contact the clinic administrator.</p>
       <Link className={styles.primary} href="/workspace">Return to workspace</Link>
-    </section></div>;
+    </section></main>;
   }
   return <SessionContext.Provider value={{ session, loading, error, refresh, signIn, signOut, signingOut }}>
     {session && error && <p role="alert" className={`${styles.theme} ${styles.error}`}>{error}</p>}

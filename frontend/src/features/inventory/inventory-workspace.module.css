@@ -62,7 +62,7 @@
 }
 
 .title {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: Georgia, "Times New Roman", serif, var(--font-local-scripts);
   font-size: clamp(1.85rem, 3vw, 2.5rem);
   font-weight: 700;
   letter-spacing: -0.03em;
@@ -99,7 +99,7 @@
 }
 
 .statValue {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace, var(--font-local-scripts);
   font-size: 1.55rem;
   font-weight: 700;
   margin: 0.35rem 0 0.15rem;
@@ -190,7 +190,7 @@
 }
 
 .panelTitle {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: Georgia, "Times New Roman", serif, var(--font-local-scripts);
   font-size: 1.3rem;
   margin: 0;
 }
@@ -219,7 +219,7 @@
 }
 
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace, var(--font-local-scripts);
 }
 
 .hint {

@@ -12,7 +12,7 @@
 .toolbar input { width: auto; }
 .columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr); gap: 18px; align-items: start; }
 .side { display: grid; gap: 18px; }
-.panel { min-width: 0; padding: 22px; border: 1px solid var(--staff-border); border-radius: 8px; background: linear-gradient(#fcf8eeee,#fcf8eeee), url('/brand/paper.png') center/cover, var(--staff-surface); }
+.panel { min-width: 0; padding: 22px; border: 1px solid var(--staff-border); border-radius: 8px; background: linear-gradient(#fcf8eeee,#fcf8eeee), url('/brand/paper.webp') center/cover, var(--staff-surface); }
 .panel h2 { margin: 0 0 12px; color: var(--staff-forest); font: 400 24px/1.25 var(--font-lora), Georgia, serif; }
 .panelHead, .sessionTop { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .panelHead > span { color: var(--staff-muted); font-size: 12px; }
@@ -47,7 +47,7 @@
 .scheduleState p { margin: 0; max-width: 646px; }
 .scheduleState .stateHint { color: var(--staff-muted); font-size: 12px; line-height: 18px; }
 .scheduleState button { position: relative; isolation: isolate; width: min(100%, 240px); min-height: 44px; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--staff-brass); border-radius: 8px; background: var(--staff-forest); color: var(--staff-surface); font: 500 14px/22px var(--font-dm-sans), Arial, sans-serif; cursor: pointer; }
-.scheduleState button::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: url('/brand/paper.png') center/cover; mix-blend-mode: soft-light; opacity: .12; pointer-events: none; z-index: -1; }
+.scheduleState button::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: url('/brand/paper.webp') center/cover; mix-blend-mode: soft-light; opacity: .12; pointer-events: none; z-index: -1; }
 .scheduleState button:hover:not(:disabled) { background-color: #2a5643; }
 .scheduleState .secondaryStateAction { background: var(--staff-surface); color: var(--staff-forest); border-color: var(--staff-muted); }
 .scheduleState .secondaryStateAction:hover:not(:disabled) { background: var(--staff-sage); }

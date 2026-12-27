@@ -121,7 +121,8 @@ func (s *Service) SetRoles(ctx context.Context, actor, target string, input []st
 	}
 	var changed Staff
 	err = s.change(ctx, actor, target, func(tx pgx.Tx) error {
-		if actor == target && !slices.Contains(roles, "administrator") {
+		// Prevent any self-role modification (self-demotion or self-elevation).
+		if actor == target {
 			return ErrConflict
 		}
 		if err := validateRoles(ctx, tx, roles); err != nil {
@@ -194,7 +195,7 @@ func (s *Service) change(ctx context.Context, actor, target string, apply func(p
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Serialize privilege changes before taking any account/role locks.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(5109008)`); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(5109, 8)`); err != nil {
 			return err
 		}
 		if err := requireAdmin(ctx, tx, actor); err != nil {

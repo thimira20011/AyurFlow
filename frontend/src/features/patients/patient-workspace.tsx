@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useStaffSession } from "@/features/administration/session";
 import { APIRequestError } from "@/lib/api-client";
 import {
   getPatient,
   confirmNoIDIdentity,
-  getReceptionSession,
   registerPatient,
   searchPatients,
   updatePatient,
@@ -131,8 +131,16 @@ export default function PatientWorkspace({
   initialPanel?: "detail" | "register";
   initialSearch?: string;
 }) {
+  const { session, loading: sessionLoading, error: sessionError } = useStaffSession();
   const previewStore = useRef<Patient[]>(previewPatients.map((patient) => ({ ...patient })));
-  const [access, setAccess] = useState<Access>(preview ? "ready" : "checking");
+  const [accessOverride, setAccessOverride] = useState<"signin" | "forbidden" | null>(null);
+  const access: Access = preview
+    ? "ready"
+    : sessionLoading
+      ? "checking"
+      : !session
+        ? (sessionError ? "unavailable" : "signin")
+        : accessOverride ?? (session.roles.includes("receptionist") ? "ready" : "forbidden");
   const [query, setQuery] = useState(initialSearch || (preview ? "Demo" : ""));
   const [matchName, setMatchName] = useState("");
   const [matchBirthDate, setMatchBirthDate] = useState("");
@@ -154,26 +162,11 @@ export default function PatientWorkspace({
       setResults([]);
       setSelected(null);
       setEditing(false);
-      if (error.status === 401) setAccess("signin");
-      if (error.status === 403) setAccess("forbidden");
+      if (error.status === 401) setAccessOverride("signin");
+      if (error.status === 403) setAccessOverride("forbidden");
     }
     setNotice(requestNotice(error, action));
   }
-
-  useEffect(() => {
-    if (preview) return;
-    let active = true;
-    getReceptionSession().then(
-      () => { if (active) setAccess("ready"); },
-      (error: unknown) => {
-        if (!active) return;
-        if (error instanceof APIRequestError && error.status === 401) setAccess("signin");
-        else if (error instanceof APIRequestError && error.status === 403) setAccess("forbidden");
-        else setAccess("unavailable");
-      },
-    );
-    return () => { active = false; };
-  }, [preview]);
 
   useEffect(() => {
     if (!initialSearch) return;
@@ -229,6 +222,7 @@ export default function PatientWorkspace({
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const term = query.trim();
     if (!term || byteLength(term) > 128) {
       setNotice({ tone: "error", text: "Enter a search term of up to 128 bytes." });
@@ -253,6 +247,7 @@ export default function PatientWorkspace({
   }
 
   async function handleSelect(id: string) {
+    if (busy) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -271,6 +266,7 @@ export default function PatientWorkspace({
 
   async function handleConfirmIdentity(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     if (!matchName.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(matchBirthDate) ||
         (Boolean(matchPhone.trim()) === Boolean(matchPostalCode.trim())) ||
         (matchPhone.trim() && !/^\+947[0-9]{8}$/.test(normalizedPhone(matchPhone))) ||
@@ -310,6 +306,7 @@ export default function PatientWorkspace({
 
   async function handleRegister(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const errors = validateForm(registerForm);
     setFieldErrors(errors);
     if (Object.keys(errors).length) { focusFirstInvalid(errors, "register", registerForm); return; }
@@ -347,7 +344,7 @@ export default function PatientWorkspace({
 
   async function handleUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected) return;
+    if (busy || !selected) return;
     const errors = validateForm(editForm);
     setFieldErrors(errors);
     if (Object.keys(errors).length) { focusFirstInvalid(errors, "edit", editForm); return; }

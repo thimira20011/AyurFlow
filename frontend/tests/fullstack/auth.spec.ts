@@ -56,7 +56,7 @@ async function signIn(page: Page, role: string) {
   expect(response.status()).toBe(200);
   canaries.push((await response.json()).csrfToken);
   const setCookie = (await response.allHeaders())["set-cookie"] ?? "";
-  expect(setCookie.startsWith("__Host-ayurflow_session=") && /; Secure/i.test(setCookie) && /; HttpOnly/i.test(setCookie) && /; SameSite=Lax/i.test(setCookie) && /; Path=\//i.test(setCookie) && !/; Domain=/i.test(setCookie)).toBe(true);
+  expect(setCookie.startsWith("__Host-ayurflow_session=") && /; Secure/i.test(setCookie) && /; HttpOnly/i.test(setCookie) && /; SameSite=Strict/i.test(setCookie) && /; Path=\//i.test(setCookie) && !/; Domain=/i.test(setCookie)).toBe(true);
   await expect(page).toHaveURL(`${origin}/workspace`);
   await expect(page.getByRole("heading", { name: "Staff workspace" })).toBeVisible();
 }
@@ -79,7 +79,7 @@ for (const role of ["administrator", "receptionist", "clinician", "therapist", "
     await page.reload();
     await expect(page.getByRole("heading", { name: "Staff workspace" })).toBeVisible();
     const cookie = await sessionCookie(context);
-    expect(cookie.secure && cookie.httpOnly && cookie.sameSite === "Lax" && cookie.path === "/").toBe(true);
+    expect(cookie.secure && cookie.httpOnly && cookie.sameSite === "Strict" && cookie.path === "/").toBe(true);
     expect(cookie.domain).toBe("localhost");
     expect(await page.evaluate(() => document.cookie.includes("__Host-ayurflow_session"))).toBe(false);
     expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
@@ -142,8 +142,8 @@ test("real staff dialog creates an account; role changes and disable revoke its 
     await expect(targetPage).toHaveURL(`${origin}/sign-in`);
     await signIn(targetPage, "managed");
     await page.getByRole("button", { name: `Manage access for ${identifier}`, exact: true }).click();
-    page.once("dialog", confirmation => confirmation.accept());
     await dialog.getByRole("button", { name: "Disable account", exact: true }).click();
+    await dialog.getByRole("button", { name: "Confirm disable account", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect((await managed.request.get("/api/v1/patients")).status()).toBe(401);
     const rejected = await managed.request.post("/api/v1/auth/login", { headers: { Origin: origin }, data: { loginIdentifier: identifier, password: fixture.password } });

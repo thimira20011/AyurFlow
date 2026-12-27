@@ -13,8 +13,22 @@ export default function HeritageShell({ section, children }: { section: "Overvie
   const pathname = usePathname();
   const { session, signOut, signingOut } = useStaffSession();
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Colombo" }).format(new Date());
-  const roleSection = section === "Patients" ? "Reception" : section === "Consultations" || section === "Care plans" ? "Clinical" : section === "Inventory" ? "Dispensary" : section;
-  const workspace = workspaceFor(session?.roles ?? [], roleSection);
+  const roles = session?.roles ?? [];
+  const roleSection =
+    section === "Patients"
+      ? "Reception"
+      : section === "Consultations" || section === "Care plans"
+        ? "Clinical"
+        : section === "Inventory"
+          ? "Dispensary"
+          : section === "Scheduling"
+            ? roles.includes("receptionist")
+              ? "Reception"
+              : roles.includes("therapist")
+                ? "Therapist"
+                : "Clinical"
+            : section;
+  const workspace = workspaceFor(roles, roleSection);
   const links = workspace?.links ?? [{ label: "Overview", href: "/workspace" }];
   const activeLink = [...links].filter(link => pathname === link.href || (link.href !== "/workspace" && pathname.startsWith(`${link.href}/`))).sort((a, b) => b.href.length - a.href.length)[0];
 
@@ -33,7 +47,7 @@ export default function HeritageShell({ section, children }: { section: "Overvie
     </aside>
     <div className={styles.body}>
       <header className={styles.topbar}><span>{section === "Overview" ? workspace?.title ?? "Staff workspace" : section}</span><time className={styles.date} suppressHydrationWarning>{date} · Asia/Colombo</time><span className={styles.identity}>{workspace?.title ?? "Staff"}<small>Staff account</small></span><button type="button" disabled={signingOut} onClick={() => void signOut()}>{signingOut ? "Signing out…" : "Sign out"}</button></header>
-      <div className={styles.content} data-skip-target tabIndex={-1}><Image className={styles.leafStart} src="/brand/leaf.svg" alt="" width={16} height={16} />{children}<Image className={styles.leafEnd} src="/brand/leaf.svg" alt="" width={16} height={16} /></div>
+      <main id="main" className={styles.content} data-skip-target tabIndex={-1}><Image className={styles.leafStart} src="/brand/leaf.svg" alt="" width={16} height={16} />{children}<Image className={styles.leafEnd} src="/brand/leaf.svg" alt="" width={16} height={16} /></main>
     </div>
   </div>;
 }

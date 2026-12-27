@@ -173,9 +173,9 @@ func billingError(c *gin.Context, err error) {
 	case errors.Is(err, billing.ErrNotFound):
 		c.JSON(http.StatusNotFound, failure("not_found", "The requested billing resource was not found."))
 	case errors.Is(err, billing.ErrValidation):
-		c.JSON(http.StatusUnprocessableEntity, failure("validation_failed", err.Error()))
+		c.JSON(http.StatusUnprocessableEntity, failure("validation_failed", "The billing request is invalid."))
 	case errors.Is(err, billing.ErrConflict):
-		c.JSON(http.StatusConflict, failure("conflict", err.Error()))
+		c.JSON(http.StatusConflict, failure("conflict", "The billing request conflicts with the current invoice state."))
 	default:
 		c.JSON(http.StatusServiceUnavailable, failure("unavailable", "Billing service is unavailable."))
 	}

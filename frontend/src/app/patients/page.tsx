@@ -3,7 +3,7 @@ import PatientWorkspace from "@/features/patients/patient-workspace";
 import HeritageShell from "@/features/clinical/heritage-shell";
 
 export const metadata: Metadata = {
-  title: "Patient Records | AyurFlow",
+  title: "Patient Records",
   description: "Register, search and review permitted patient demographics.",
 };
 

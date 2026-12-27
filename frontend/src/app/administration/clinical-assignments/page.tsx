@@ -3,7 +3,7 @@ import AssignmentWorkspace from "@/features/clinical/assignment-workspace";
 import HeritageShell from "@/features/clinical/heritage-shell";
 
 export const metadata: Metadata = {
-  title: "Clinician assignments | AyurFlow",
+  title: "Clinician assignments",
 };
 
 export default function Page() {

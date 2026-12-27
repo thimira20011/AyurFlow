@@ -37,6 +37,7 @@ export default function PlanWorkspace({ initialPatientId = "" }: { initialPatien
 
   async function openPatient(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const id = patientInput.trim();
     if (!validPatientId(id)) { setNoticeIsError(true); setNotice("Enter a valid patient ID."); document.getElementById("plan-patient")?.focus(); return; }
     setBusy(true); setNotice(""); setSelected(null); setItems([]); setPatientId(""); setPendingDecision(null);
@@ -53,6 +54,7 @@ export default function PlanWorkspace({ initialPatientId = "" }: { initialPatien
   }
 
   async function mutate(action: () => Promise<Plan>, success: string) {
+    if (busy) return;
     setBusy(true); setNotice(""); setPendingDecision(null);
     try {
       const result = await action();
@@ -89,8 +91,8 @@ export default function PlanWorkspace({ initialPatientId = "" }: { initialPatien
       <section className={styles.listPanel} aria-label="Patient plans">
         <div className={styles.sectionHead}><h2>Plans</h2></div>
         {items.length === 0 ? <p>No plans are recorded for this patient.</p> : <ul className={styles.list}>
-          {items.map(item => <li key={item.id}><button className={selected?.id === item.id ? styles.selected : ""} disabled={busy} onClick={() => openPlan(item.id)}>
-            <strong>{stateLabel(item.pathwayState)}</strong><span className={styles.recordId}>{item.id}</span>
+          {items.map(item => <li key={item.id}><button type="button" aria-pressed={selected?.id === item.id} className={selected?.id === item.id ? styles.selected : ""} disabled={busy} onClick={() => openPlan(item.id)}>
+            <strong>{stateLabel(item.pathwayState)}</strong> <span>({item.id.slice(0, 8)})</span><span className={styles.recordId}>{item.id}</span>
           </button></li>)}
         </ul>}
         <details className={styles.createPlan} open={items.length === 0}><summary>Create plan</summary><form onSubmit={event => { event.preventDefault(); mutate(() => createPlan(patientId, sourceId.trim()), "Plan created."); }}>
@@ -113,7 +115,7 @@ export default function PlanWorkspace({ initialPatientId = "" }: { initialPatien
               {stage.approvedAt && <p className={styles.meta}>Approved {formatColombo(stage.approvedAt)}</p>}
               {stage.completedAt && <p className={styles.meta}>Completed {formatColombo(stage.completedAt)}</p>}
             </div>
-          </li>)}</ol></section><section className={styles.decisionPanel} aria-label="Next clinical decision"><h2>Next clinical decision</h2><span className={styles.badge}>{selected.status === "held" ? "Plan on hold" : activeStage?.status === "approved" ? "Stage approved" : "Approval required"}</span>
+          </li>)}</ol></section><section className={styles.decisionPanel} aria-label="Next clinical decision"><h2>Next clinical decision</h2><span className={styles.badge}>{selected.status === "completed" ? "Plan completed" : selected.status === "cancelled" ? "Plan cancelled" : selected.status === "draft" ? "Not started" : selected.status === "held" ? "Plan on hold" : activeStage?.status === "approved" ? "Stage approved" : "Approval required"}</span>
           {selected.status === "draft" && <div className={styles.actions}>
             <button disabled={busy} onClick={() => mutate(() => startPlan(selected), "Preparatory stage started.")}>Start preparatory stage</button>
           </div>}

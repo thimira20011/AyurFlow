@@ -53,6 +53,7 @@ export default function AdministrationPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<Staff | "create" | null>(null);
+  const [confirmingDisable, setConfirmingDisable] = useState(false);
   const [date, setDate] = useState("");
   const summary = useRef<HTMLParagraphElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
@@ -74,11 +75,11 @@ export default function AdministrationPage() {
   }, []);
   useEffect(() => { if (error) summary.current?.focus(); }, [error]);
 
-  const closeDialog = () => { setEditing(null); setError(""); };
+  const closeDialog = () => { setEditing(null); setConfirmingDisable(false); setError(""); };
   const mutate = async (action: () => Promise<unknown>, success: string) => {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
-    try { await action(); setEditing(null); setNotice(success); setLoading(true); await load(); }
+    try { await action(); setEditing(null); setConfirmingDisable(false); setNotice(success); setLoading(true); await load(); }
     catch (error) { setError(messageFor(error)); }
     finally { setBusy(false); }
   };
@@ -92,8 +93,7 @@ export default function AdministrationPage() {
       <div className={styles.sidebarDivider} aria-hidden="true"><img src="/brand/divider.svg" alt="" /></div>
       <nav className={styles.sideNav}>
         <Link href="/administration" aria-current="page">Staff &amp; roles</Link>
-        <button disabled title="Reference-data management is not implemented">Reference data</button>
-        <button disabled title="Audit retrieval requires a reviewed access policy">Audit history</button>
+        <Link href="/administration/clinical-assignments">Clinician assignments</Link>
       </nav>
       <div className={styles.sideBotanical} aria-hidden="true"><img src="/brand/botanical-admin.svg" alt="" /></div>
       <footer className={styles.sidebarFooter}><p className={styles.eyebrow}>SINGLE CLINIC</p><p>Thoughtful care.<br />Connected records.</p><Link href="/administration/clinical-assignments">Clinician assignments →</Link><Link href="/workspace">Return to workspace</Link></footer>
@@ -104,11 +104,12 @@ export default function AdministrationPage() {
         <span className={styles.identity}>Administrator<small>Staff account</small></span>
         <button className={styles.signOut} type="button" disabled={signingOut} onClick={() => void signOut()}>{signingOut ? "Signing out…" : "Sign out"}</button>
       </header>
+      <main id="main">
       <section className={styles.content} aria-label="Staff administration" data-skip-target tabIndex={-1}>
         <span className={styles.leafStart} aria-hidden="true"><img src="/brand/leaf.svg" alt="" /></span>
         <header className={styles.contentHeading}>
           <div><p className={styles.eyebrow}>ADMINISTRATION</p><h1>The people behind the care.</h1><p>Create controlled staff access with explicitly assigned roles.</p></div>
-          <button ref={createButton} type="button" className={styles.primary} disabled={busy || loading} onClick={() => { setError(""); setSelectedRoles([]); setEditing("create"); }}>+ Create staff account</button>
+          <button ref={createButton} type="button" className={styles.primary} disabled={busy || loading} onClick={() => { setError(""); setConfirmingDisable(false); setSelectedRoles([]); setEditing("create"); }}>+ Create staff account</button>
         </header>
         <p className={styles.notice}>Administrator access does not include clinical notes.</p>
         {!editing && errorMessage}
@@ -117,10 +118,10 @@ export default function AdministrationPage() {
         <div className={`${styles.tableWrap} keyboard-scroll`} role="region" aria-label="Staff account results" tabIndex={0}><table className={styles.staffTable} aria-label="Staff accounts" aria-busy={loading || busy}>
           <thead><tr><th scope="col">Staff member</th><th scope="col">Login</th><th scope="col">Assigned roles</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
           <tbody>{page.items.map(staff => <tr key={staff.id}>
-            <td>{session?.staffId === staff.id ? "Your account" : "Staff account"}</td><td>{staff.loginIdentifier}</td>
+            <td>{session?.staffId === staff.id ? "Your account" : "Staff account"}<div style={{ fontSize: "0.75rem", opacity: 0.75, fontFamily: "ui-monospace, monospace" }}>{staff.id}</div></td><td>{staff.loginIdentifier}</td>
             <td>{staff.roles.map(code => page.roles.find(role => role.code === code)?.name ?? code).join(", ")}</td>
             <td><span className={`${styles.status} ${!staff.active ? styles.disabledStatus : ""}`}>{staff.active ? "Active" : "Disabled"}</span></td>
-            <td><button type="button" className={styles.textButton} disabled={busy || loading} aria-label={`${staff.active ? "Manage access" : "View account"} for ${staff.loginIdentifier}`} onClick={() => { setError(""); setSelectedRoles(staff.roles); setEditing(staff); }}>{staff.active ? "Manage access →" : "View account →"}</button></td>
+            <td><button type="button" className={styles.textButton} disabled={busy || loading} aria-label={`${staff.active ? "Manage access" : "View account"} for ${staff.loginIdentifier}`} onClick={() => { setError(""); setConfirmingDisable(false); setSelectedRoles(staff.roles); setEditing(staff); }}>{staff.active ? "Manage access →" : "View account →"}</button></td>
           </tr>)}{!loading && !page.items.length && <tr><td colSpan={5}>No staff accounts on this page.</td></tr>}</tbody>
         </table></div>
         <div className={styles.accountControls}><p className={styles.accountInfo}>Disabling an account ends its active sessions. Roles are never inferred from a staff title.</p>
@@ -128,6 +129,7 @@ export default function AdministrationPage() {
         </div>
         <span className={styles.leafEnd} aria-hidden="true"><img src="/brand/leaf.svg" alt="" /></span>
       </section>
+      </main>
     </div>
     {editing && <StaffDialog busy={busy} close={closeDialog}>
       <form method="post" aria-busy={busy} onSubmit={event => {
@@ -150,13 +152,18 @@ export default function AdministrationPage() {
           <div className={styles.field}><label htmlFor="create-login">Login identifier *</label><input id="create-login" name="loginIdentifier" className={styles.input} placeholder="Enter a staff login identifier" maxLength={64} required autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} /></div>
           <div className={styles.field}><label htmlFor="create-password">Initial password *</label><input id="create-password" name="password" type="password" className={styles.input} placeholder="At least 15 characters" minLength={15} maxLength={1024} required autoComplete="new-password" disabled={busy} /></div>
         </>}
-        <RoleChoices roles={page.roles} selected={selectedRoles} onChange={setSelectedRoles} disabled={busy || Boolean(target && !target.active)} />
+        <RoleChoices roles={page.roles} selected={selectedRoles} onChange={setSelectedRoles} disabled={busy || Boolean(target && (!target.active || target.id === session?.staffId))} />
         <p className={styles.dialogHint}>Additional report access is granted by report category. Password recovery is not available yet.</p>
         <div className={styles.dialogActions}>
-          <button className={styles.primary} disabled={busy || !selectedRoles.length || Boolean(target && !target.active)}>{busy ? "Saving…" : editing === "create" ? "Create staff account" : "Save roles"}</button>
-          <button type="button" className={styles.secondary} disabled={busy} onClick={() => { closeDialog(); createButton.current?.focus(); }}>Cancel</button>
+          <button className={styles.primary} disabled={busy || !selectedRoles.length || Boolean(target && (!target.active || target.id === session?.staffId))}>{busy ? "Saving…" : editing === "create" ? "Create staff account" : "Save roles"}</button>
+          <button type="button" className={styles.secondary} disabled={busy} onClick={closeDialog}>Cancel</button>
         </div>
-        {target && <button type="button" className={styles.secondary} disabled={busy || !target.active || target.id === session?.staffId} onClick={() => { if (window.confirm(`Disable sign-in for ${target.loginIdentifier}? Their active sessions will end.`)) void mutate(() => apiMutation(`/admin/staff/${target.id}/disable`), "Account disabled and sessions ended."); }}>Disable account</button>}
+        {target && !confirmingDisable && <button type="button" className={styles.secondary} disabled={busy || !target.active || target.id === session?.staffId} onClick={() => setConfirmingDisable(true)}>Disable account</button>}
+        {target && confirmingDisable && <div role="group" aria-label="Confirm disabling account" className={styles.dialogActions}>
+          <p className={styles.dialogHint}>Disable sign-in for {target.loginIdentifier}? Their active sessions will end immediately.</p>
+          <button type="button" className={styles.primary} disabled={busy} onClick={() => void mutate(() => apiMutation(`/admin/staff/${target.id}/disable`), "Account disabled and sessions ended.")}>Confirm disable account</button>
+          <button type="button" className={styles.secondary} disabled={busy} onClick={() => setConfirmingDisable(false)}>Keep active</button>
+        </div>}
       </form>
     </StaffDialog>}
   </div>;

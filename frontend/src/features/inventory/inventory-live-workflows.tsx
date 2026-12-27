@@ -13,6 +13,18 @@ import { parseGramsToMilligrams, reconcileAllocations, scaleIngredientGrams } fr
 import styles from "./inventory-workspace.module.css";
 
 const emptyRecipe: RecipeInput = { code: "", displayName: "", baseYieldGrams: "", ingredients: [{ itemId: "", quantityGrams: "" }] };
+const emptyAllocations = () => [{ batchId: "", quantityGrams: "" }];
+const colomboFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Colombo",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatColomboDateTime(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "Date unavailable";
+  return colomboFormatter.format(parsed);
+}
 
 function message(error: unknown) {
   if (error instanceof APIRequestError) {
@@ -25,7 +37,7 @@ function message(error: unknown) {
 }
 
 export default function InventoryLiveWorkflows({ tab, items, batches, refreshBatches }: {
-  tab: "recipes" | "consumption" | "traceability"; items: BotanicalItem[]; batches: StockBatch[];
+  tab: "batches" | "recipes" | "consumption" | "traceability"; items: BotanicalItem[]; batches: StockBatch[];
   refreshBatches: () => Promise<unknown>;
 }) {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
@@ -37,11 +49,22 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
   const [yieldGrams, setYieldGrams] = useState("");
   const [preparations, setPreparations] = useState<Preparation[]>([]);
   const [selectedPreparation, setSelectedPreparation] = useState<Preparation | null>(null);
-  const [allocations, setAllocations] = useState<{ batchId: string; quantityGrams: string }[]>([{ batchId: "", quantityGrams: "" }]);
-  const [operationID, setOperationID] = useState("");
+  const [allocationsByPrep, setAllocationsByPrep] = useState<Record<string, { batchId: string; quantityGrams: string }[]>>({});
+  const [operationIDs, setOperationIDs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [isError, setIsError] = useState(false);
+
+  const selectedPrepID = selectedPreparation?.id ?? "";
+  const allocations = selectedPrepID ? (allocationsByPrep[selectedPrepID] ?? emptyAllocations()) : emptyAllocations();
+  const operationID = selectedPreparation
+    ? (selectedPreparation.operationId ?? operationIDs[selectedPreparation.id] ?? "")
+    : "";
+
+  function setAllocations(next: { batchId: string; quantityGrams: string }[]) {
+    if (!selectedPrepID) return;
+    setAllocationsByPrep(previous => ({ ...previous, [selectedPrepID]: next }));
+  }
 
   useEffect(() => {
     if (tab !== "recipes") return;
@@ -68,6 +91,7 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
 
   function submitRecipe(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     if (parseGramsToMilligrams(recipeForm.baseYieldGrams) === null) {
       setIsError(true);
       setNotice("Enter a positive base yield in grams with at most 3 decimal places (0.001 g).");
@@ -96,6 +120,7 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
 
   function loadPatient(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setPreparations([]);
     setSelectedPreparation(null);
     void run(async () => { const result = await listPreparations(patientID.trim()); setPreparations(result.items ?? []); setSelectedPreparation(null); }, "Patient preparations loaded.");
@@ -103,6 +128,7 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
 
   function submitPreparation(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     if (parseGramsToMilligrams(yieldGrams) === null) {
       setIsError(true);
       setNotice("Enter a positive target yield in grams with at most 3 decimal places (0.001 g).");
@@ -111,19 +137,30 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
     void run(async () => {
       const created = await savePreparation({ patientId: patientID.trim(), sessionId: sessionID.trim(), recipeId: recipeID, targetYieldGrams: yieldGrams.trim() });
       setSelectedPreparation(created); setPreparations(previous => [created, ...previous]);
-      setOperationID(crypto.randomUUID()); setAllocations([{ batchId: "", quantityGrams: "" }]);
+      setOperationIDs(previous => ({ ...previous, [created.id]: previous[created.id] ?? crypto.randomUUID() }));
+      setAllocationsByPrep(previous => ({ ...previous, [created.id]: previous[created.id] ?? emptyAllocations() }));
     }, "Preparation saved. No stock was reserved or deducted.");
   }
 
   function choosePreparation(id: string) {
     const item = preparations.find(value => value.id === id) ?? null;
-    setSelectedPreparation(item); setOperationID(item?.operationId ?? crypto.randomUUID());
-    setAllocations([{ batchId: "", quantityGrams: "" }]); setNotice("");
+    setSelectedPreparation(item);
+    if (item && item.status === "prepared") {
+      setOperationIDs(previous => previous[item.id] ? previous : { ...previous, [item.id]: crypto.randomUUID() });
+      setAllocationsByPrep(previous => previous[item.id] ? previous : { ...previous, [item.id]: emptyAllocations() });
+    }
+    setNotice("");
   }
 
   function submitConsumption(event: FormEvent) {
     event.preventDefault();
-    if (!selectedPreparation || selectedPreparation.status !== "prepared") return;
+    if (busy || !selectedPreparation || selectedPreparation.status !== "prepared") return;
+    const activeOperationID = operationIDs[selectedPreparation.id] ?? operationID;
+    if (!activeOperationID) {
+      setIsError(true);
+      setNotice("Re-select the preparation to initialize a confirmation operation ID.");
+      return;
+    }
     const seenBatches = new Set<string>();
     for (const allocation of allocations) {
       if (parseGramsToMilligrams(allocation.quantityGrams) === null) {
@@ -139,12 +176,24 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
       seenBatches.add(allocation.batchId);
     }
     void run(async () => {
-      const confirmed = await confirmConsumption(selectedPreparation.id, { operationId: operationID, allocations });
+      const confirmed = await confirmConsumption(selectedPreparation.id, { operationId: activeOperationID, allocations });
       setSelectedPreparation(confirmed);
       setPreparations(previous => previous.map(item => item.id === confirmed.id ? confirmed : item));
+      setOperationIDs(previous => {
+        const next = { ...previous };
+        delete next[confirmed.id];
+        return next;
+      });
+      setAllocationsByPrep(previous => {
+        const next = { ...previous };
+        delete next[confirmed.id];
+        return next;
+      });
       await refreshBatches();
     }, "Consumption confirmed. Stock and traceability were updated together.");
   }
+
+  if (tab === "batches") return null;
 
   const selectedRecipe = recipes.find(recipe => recipe.id === recipeID) ?? null;
   const scaledPreview = selectedRecipe && yieldGrams.trim()
@@ -202,7 +251,7 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
               {selectedPreparation.status === "prepared" ? "Prepared · No Stock Deducted" : "Consumed · Stock Deducted"}
             </StatusBadge>{" "}
             · Recipe v{selectedPreparation.recipeVersion} · Target {selectedPreparation.targetYieldGrams} g ·{" "}
-            {new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Colombo", dateStyle: "medium", timeStyle: "short" }).format(new Date(selectedPreparation.preparedAt))}
+            {formatColomboDateTime(selectedPreparation.preparedAt)}
           </p>
           <TableRegion label="Saved preparation snapshot">
             <table className={styles.table}>
@@ -239,7 +288,7 @@ export default function InventoryLiveWorkflows({ tab, items, batches, refreshBat
                   {selectedPreparation.consumptions.map(row => <tr key={row.batchId}>
                     <td>{batches.find(b => b.id === row.batchId)?.batchReference ?? row.batchId}</td>
                     <td>{row.quantityGrams} g</td>
-                    <td>{new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Colombo", dateStyle: "medium", timeStyle: "short" }).format(new Date(row.confirmedAt))}</td>
+                    <td>{formatColomboDateTime(row.confirmedAt)}</td>
                   </tr>)}
                 </tbody>
               </table>

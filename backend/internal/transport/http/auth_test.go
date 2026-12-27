@@ -72,8 +72,13 @@ func TestLoginRequiresOriginAndSetsProtectedCookie(t *testing.T) {
 			if tc.want == http.StatusOK {
 				cookie := response.Result().Cookies()[0]
 				if cookie.Name != sessionCookie || !cookie.Secure || !cookie.HttpOnly ||
-					cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" {
+					cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
 					t.Fatalf("unsafe session cookie: %+v", cookie)
+				}
+				if response.Header().Get("X-Content-Type-Options") != "nosniff" ||
+					response.Header().Get("X-Frame-Options") != "DENY" ||
+					response.Header().Get("Referrer-Policy") != "no-referrer" {
+					t.Fatalf("missing security headers: %+v", response.Header())
 				}
 			}
 		})
@@ -161,5 +166,73 @@ func TestLogoutRequiresCSRF(t *testing.T) {
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden || response.Header().Get("Set-Cookie") != "" {
 		t.Fatal("CSRF rejection must not clear a valid session cookie or claim successful logout")
+	}
+}
+
+func TestLoginRejectsUnknownFieldsDuplicateCookiesAndEnforcesRateLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service := &fakeSessions{}
+	router := NewRouter(nil, AuthRoutes{Service: service, AllowedOrigin: "https://clinic.example"})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+		strings.NewReader(`{"loginIdentifier":"user","password":"password","extra":true}`))
+	req.Header.Set("Origin", "https://clinic.example")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field login status=%d want 400", rec.Code)
+	}
+
+	dupReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/session", nil)
+	dupReq.Header.Set("Cookie", sessionCookie+"=one; "+sessionCookie+"=two")
+	dupRec := httptest.NewRecorder()
+	router.ServeHTTP(dupRec, dupReq)
+	if dupRec.Code != http.StatusUnauthorized {
+		t.Fatalf("duplicate cookie session status=%d want 401", dupRec.Code)
+	}
+
+	sameSiteReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/session", nil)
+	sameSiteReq.Header.Set("Sec-Fetch-Site", "same-site")
+	sameSiteReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: "opaque"})
+	sameSiteRec := httptest.NewRecorder()
+	router.ServeHTTP(sameSiteRec, sameSiteReq)
+	if sameSiteRec.Code != http.StatusForbidden {
+		t.Fatalf("same-site session status=%d want 403", sameSiteRec.Code)
+	}
+
+	// Shared clinic NAT: 50 valid sequential logins from one IP succeed without 429.
+	for range 50 {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+			strings.NewReader(`{"loginIdentifier":"user","password":"password"}`))
+		r.RemoteAddr = "203.0.113.10:12345"
+		r.Header.Set("Origin", "https://clinic.example")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("valid clinic login hit unexpected status=%d", w.Code)
+		}
+	}
+
+	// Brute-force protection: 20 failed logins from one IP exhaust failLimiter and trigger 429.
+	failService := &fakeSessions{loginError: auth.ErrCredentials}
+	failRouter := NewRouter(nil, AuthRoutes{Service: failService, AllowedOrigin: "https://clinic.example"})
+	hit429 := false
+	for range 25 {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+			strings.NewReader(`{"loginIdentifier":"user","password":"wrong"}`))
+		r.RemoteAddr = "203.0.113.99:54321"
+		r.Header.Set("Origin", "https://clinic.example")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		failRouter.ServeHTTP(w, r)
+		if w.Code == http.StatusTooManyRequests {
+			hit429 = true
+			break
+		}
+	}
+	if !hit429 {
+		t.Fatal("expected per-IP failed-login rate limit to return 429")
 	}
 }

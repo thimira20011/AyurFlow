@@ -345,6 +345,12 @@ test("Screen 03 reconciles manual split allocations and preserves operationId fo
   expect(state.confirmAttempts).toHaveLength(1);
   await expect(opField).toHaveValue(initialOperationId);
 
+  // Switching to Tab 01 and returning to Tab 03 must preserve the same operationId and entered allocations.
+  await page.getByRole("button", { name: /01 · Items & Stock Batches/ }).click();
+  await page.getByRole("button", { name: /03 · Prepared vs\. Consumed/ }).click();
+  await expect(opField).toHaveValue(initialOperationId);
+  await expect(page.locator("#allocation-grams-0")).toHaveValue("30.000");
+
   // Manual retry sends exact same operationId and transitions to Consumed · Stock Deducted.
   await page.getByRole("button", { name: "Confirm actual consumption" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Consumption confirmed." })).toBeVisible();
