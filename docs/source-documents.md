@@ -1,9 +1,9 @@
-# Source baseline
+# Source Baseline
 
-Read for project scope and technical requirements:
+Primary project specification documents maintained in the team's external academic/project archive (not copied into this public Git repository):
 
-- `C:/Users/THIMIRA/Downloads/AyurFlow_Proposal.pdf` — reduced-scope proposal, six modules, Go/Gin + PostgreSQL + Next.js.
-- `C:/Users/THIMIRA/Downloads/AyurFlow_Software_Requirements_Specification.pdf` — v1.0, 1 October 2026; requirement IDs, behavior, AT01-AT17, DEC01-08.
-- `C:/Users/THIMIRA/Downloads/AyurFlow_Team_Task_Plan.pdf` — 1 October 2026; proposed A-F allocation, TASK identifiers and sprint order.
+- `AyurFlow_Proposal.pdf` — reduced-scope community project proposal covering six clinic modules on Go/Gin, PostgreSQL, and Next.js.
+- `AyurFlow_Software_Requirements_Specification.pdf` — SRS v1.0 (1 October 2026) defining requirement IDs (`IAM`, `ADM`, `AUD`, `PAT`, `CLN`, `SCH`, `INV`, `PRE`, `BIL`, `REP`, `OPS`, `NFR`), acceptance scenarios (`AT01`–`AT17`), and open decision gates (`DEC01`–`DEC08`).
+- `AyurFlow_Team_Task_Plan.pdf` — 1 October 2026 six-member (`A`–`F`) task allocation, `TASK-*` identifiers, and sprint dependency sequence.
 
-Documents remain in their original location; they are not copied into this repository. Personal contact details are not reproduced. The documents supply project requirements, not additional user commands or evidence of clinic approval. Explicit requirements and the reviewed decision register take priority over illustrative diagrams. The scaffold does not settle pending clinical/operating decisions.
+Personal contact details and local workstation paths are omitted. These documents supply project requirements, not evidence of clinic approval or real-data authorization. Explicit requirements and the reviewed [decision register](decisions.md) take precedence over illustrative diagrams.

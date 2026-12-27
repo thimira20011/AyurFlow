@@ -1,38 +1,62 @@
 # Architecture
 
-AyurFlow is a single-clinic application. The Next.js App Router serves the staff workspace. Go/Gin handles business operations behind the versioned API, and PostgreSQL stores committed records through pgx v5 and pgxpool.
+AyurFlow is a single-clinic staff application structured around a strict three-tier boundary: Next.js App Router serves the staff UI, Go/Gin enforces all security and domain rules behind `/api/v1`, and PostgreSQL stores committed records through `pgx/v5` and `pgxpool`.
 
 ```mermaid
-flowchart LR
-    Staff[Staff browser] -->|HTTPS| Web[Next.js staff workspace]
-    Web -->|"/api/v1 rewrite"| API[Go / Gin API]
-    API -->|pgxpool| DB[(PostgreSQL)]
+flowchart TB
+    Browser[Staff Browser<br/>1024x768 & 1366x768 · Sinhala/Tamil Unicode]
+    subgraph Edge [HTTPS Edge & Web Tier]
+        Caddy[Caddy Reverse Proxy<br/>TLS 80/443 · Security Headers]
+        Next[Next.js 16 App Router<br/>StaffSessionProvider · /api/v1 Rewrite]
+    end
+    subgraph Backend [Go 1.27.5 / Gin API Tier]
+        MW[Middleware Stack<br/>Security Headers · Safe Metadata Logger · Deadline<br/>Per-IP Rate Limiter · Session/CSRF/Origin Gate]
+        Services[Domain Services<br/>Auth · Administration · Patients · Consultations<br/>Clinical · Scheduling · Inventory · Billing · Audit]
+    end
+    subgraph Data [PostgreSQL 17/18 Persistence]
+        PG[(PostgreSQL<br/>28 Tables · btree_gist Exclusions<br/>Immutability & Truncate Triggers)]
+        Backup[Encrypted Off-Host Backups<br/>pg_dump -> age X25519]
+    end
+
+    Browser -->|HTTPS| Caddy
+    Caddy -->|/*| Next
+    Caddy -->|/api/v1/*| MW
+    Next -->|BACKEND_URL| MW
+    MW --> Services
+    Services -->|pgxpool parameterized SQL| PG
+    PG -.->|Read-only ayurflow_backup| Backup
 ```
 
-## Request and data flow
+## Request & Transaction Flow
 
-1. The frontend sends requests to `/api/v1` on the same origin. Next.js forwards them to the API using its server-side `BACKEND_URL`.
-2. Go HTTP handlers parse requests and translate service outcomes into status codes and API responses. Shared middleware checks staff sessions and CSRF on protected writes.
-3. Module services check role and record access, enforce workflow rules, and own transaction boundaries. Repositories and service queries use parameterized SQL.
-4. For critical writes, the audit event commits in the same transaction as the business change. An audit failure rolls the write back.
+1. **Same-Origin Web Proxy:** The browser sends all API calls to `/api/v1/*` on the same origin. In local development, Next.js forwards `/api/v1/*` via `BACKEND_URL`; in pilot deployments, Caddy routes `/api/v1/*` directly to `backend:8080` and all UI routes to `frontend:3000`.
+2. **Edge Middleware (`backend/internal/transport/http`):** Every response carries security headers and `Cache-Control: no-store`. Server errors and recovered panics emit metadata-only `slog` entries (route pattern, status, latency) without headers, cookies, or request bodies. Protected routes validate the single `__Host-ayurflow_session` cookie, exact `Origin`, `Sec-Fetch-Site`, and rotated `X-CSRF-Token`.
+3. **Domain Services & Record Access:** Module services own transaction boundaries, verify both **role** and **record-level** permissions inside PostgreSQL transactions, validate domain invariants, and query exclusively with parameterized SQL.
+4. **Transactional Auditing:** Every critical state change writes its `audit_events` row inside the same `pgx.Tx`. A failed audit write rolls back the entire business mutation.
 
-| Workflow | Relationships and boundaries |
-| --- | --- |
-| Patient care | A patient can have consultations and a care plan. Clinical record access depends on explicit patient assignment. Signed consultations retain dated corrections. |
-| Scheduling and delivery | Bookings link a patient, plan stage, room, and therapist. Room and therapist exclusions enforce non-overlapping active bookings. Session start checks the therapist assignment and clinical clearance. |
-| Inventory and preparation | Preparations keep an immutable snapshot of the recipe and required quantities. Only confirmed consumption changes stock in this workflow and creates batch-to-patient traceability. |
-| Billing | Invoices link to patients, and receipts link to issued invoices. Clinical clearance is independent of payment state. |
-| Reporting | Outstanding invoices, stock balances, and confirmed-use traces have separate backend access rules. Reports draw from committed records. |
+## Module Boundaries & Relationships
 
-## Shared conventions
+| Module | Owns | Cross-Module Contracts |
+| --- | --- | --- |
+| **Auth, Admin & Audit** (`auth`, `authorization`, `administration`, `audit`) | Staff accounts, roles, server sessions, login throttling, transactional `audit_events` | Supplies `RequireSession`, role/record adapters, and shared `audit.Writer` to all business modules |
+| **Patients** (`patients`) | `patients`, `patient_identities`, `AYUR-PT-XXXXX` codes, 3-attribute no-ID confirmation | Referenced by consultations, care plans, sessions, preparations, and invoices |
+| **Clinical Care** (`consultations`, `clinical`) | Clinician assignments, consultation drafts/signing/addenda, ordered care pathways (`Preparatory → Primary → Recovery`), stage readiness checks, hold/resume/cancel | Exposes clinical clearance interface to Scheduling (`CanBook` / `CanStartSession`); never coupled to Billing |
+| **Scheduling & Delivery** (`scheduling`) | Therapy rooms, `[start, end)` availability windows, bookings, atomic rescheduling, assigned-therapist start/completion | Validates approved current stage via Clinical; enforces room/therapist non-overlap via `btree_gist` exclusions |
+| **Inventory & Preparations** (`inventory`) | Botanical items (`g`), fixed-precision `0.001 g` stock batches, flat recipes, immutable undeducted snapshots, manual batch consumption, stock availability & traceability reports | Links preparations to patient + therapy session without reading clinical notes |
+| **Billing** (`billing`) | Draft/issued/void LKR invoices, line items, cash & labelled direct-deposit receipts, derived balances, outstanding aging report | Links invoices to patient UUID or `AYUR-PT-XXXXX` code; independent of clinical clearance |
 
-- Store instants in UTC and display them in `Asia/Colombo`. Store money in integer LKR minor units and grams at fixed decimal precision. See the [decision register](decisions.md) for the DEC03 and DEC04 business rules and their review status.
-- Treat booking windows as half-open intervals, `[start, end)`. Adjacent bookings can share a boundary time.
-- Use operation IDs for receipt and consumption retries. The server checks the retry against the original operation before returning its outcome.
-- Use opaque server-side sessions and secure cookies. Clinical access requires the applicable assignment independently of staff administration. Logs and audit views omit credentials, session secrets, and clinical note bodies.
+## Concurrency, Idempotency & Data Conventions
 
-## Configuration and deployment
+- **Time & Units:** All instants are stored in UTC (`timestamptz`) and displayed in `Asia/Colombo`; expiry dates use `Asia/Colombo` clinic date (`date`); money uses integer LKR minor units (`BIGINT`); botanical weights use fixed-precision decimal grams (`0.001 g`, Round Half Up scaling).
+- **Optimistic Concurrency:** Patient demographics, consultation drafts, care-plan transitions, and recipe edits require matching `version` numbers and reject stale writes with `409 conflict`.
+- **Conflict-Safe Scheduling:** `therapy_sessions` and `resource_availability` enforce half-open `[start, end)` intervals with `btree_gist` exclusion constraints; `ChangeAvailability` locks all windows for the resource `ORDER BY id FOR UPDATE` to eliminate multi-window write skew; rescheduling commits atomically or leaves the prior booking intact.
+- **Retry-Safe Mutations (`operationId`):** Confirmed stock consumption (`POST /preparations/{id}/confirm-consumption`) and payment receipts (`POST /invoices/{id}/receipts`) require a client-generated UUID `operationId`. Replaying the identical payload returns the original committed result without double-deducting stock or double-posting money; conflicting payloads on the same `operationId` return `409 conflict`.
+- **Lock Ordering & Advisory Locks:** Consumption locks batches in ascending `batch_id` order to prevent deadlocks; module advisory locks use distinct namespaced keys (`5109` family) so modules never contend on lock IDs.
 
-[Development Compose](../compose.yaml) provides loopback HTTP, PostgreSQL, and automatic migration ordering. [Pilot Compose](../deploy/README.md) puts Caddy at the public boundary and uses separate migration and application database privileges. The [hosted setup record](../deploy/neon.md) describes the Render and Neon synthetic environment.
+## Configuration & Deployment Modes
 
-[Database migrations](../backend/db/README.md) · [OpenAPI](api/openapi.yaml) · [API contract notes](api/README.md) · [Test and acceptance evidence](testing.md)
+- **Local Development ([`compose.yaml`](../compose.yaml)):** Loopback HTTP, PostgreSQL 17, automatic `migrate` (`maintenance` target) before `backend` (`runtime` target), auth disabled by default.
+- **Pilot Candidate ([`deploy/compose.pilot.yaml`](../deploy/compose.pilot.yaml)):** Public Caddy TLS boundary on ports 80/443, external PostgreSQL with `sslmode=verify-full`, host secret files (`DATABASE_URL_FILE`), separate `ayurflow_migrator` and `ayurflow_app` roles ([`deploy/runtime-grants.sql`](../deploy/runtime-grants.sql)), explicit maintenance-profile migrations.
+- **Hosted Synthetic Environment ([`deploy/neon.md`](../deploy/neon.md)):** Render + Neon Serverless setup and encrypted GitHub Actions backups ([`deploy/backups/README.md`](../deploy/backups/README.md)).
+
+**Related docs:** [Database & Migrations](database.md) · [Security Model](security.md) · [OpenAPI 3.1.0](api/openapi.yaml) · [Backend Guide](../backend/README.md) · [Frontend Guide](../frontend/README.md)
