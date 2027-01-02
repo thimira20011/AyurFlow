@@ -6,6 +6,8 @@ This is an execution checklist, not an acceptance claim. Unchecked items require
 
 ## Branch, PR and completion policy
 
+Latest branch refresh: [2 January 2027 update and recent changes](member-c-update-2027-01-02.md). PRs #109–111 are now merged; their earlier open-status notes are historical. The updated baseline includes later security, migration, inventory and documentation changes through dev `f36c476`.
+
 - Create a separate task-focused branch for each change set; push it and open a PR targeting `dev` when access permits.
 - All required tests must pass before merging into `dev`. Skipped or unavailable tests do not count as passed. Leave PRs open for review; do not bypass failing checks.
 - Tick completed checklist items with evidence. Mark a full task Done only after its integration and required independent review pass.
